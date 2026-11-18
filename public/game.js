@@ -176,6 +176,7 @@
       $('setVote').value = S.settings.voteTime;
       $('setTasks').value = S.settings.tasksPerPlayer;
       $('setQuizN').value = S.settings.quizPerPlayer;
+      $('setLevel').value = S.settings.level || 'normal';
       $('quizCount').textContent = S.quizCount;
       const n = S.rosterList.length;
       $('startBtn').disabled = n < 3;
@@ -215,11 +216,11 @@
     const b = e.target.closest('button');
     if (b) socket.emit('setColor', b.dataset.c);
   });
-  ['setImp', 'setKill', 'setDiscuss', 'setVote', 'setTasks', 'setQuizN'].forEach(id => {
+  ['setImp', 'setKill', 'setDiscuss', 'setVote', 'setTasks', 'setQuizN', 'setLevel'].forEach(id => {
     $(id).addEventListener('change', () => socket.emit('settings', {
       impostors: $('setImp').value, killCooldown: $('setKill').value,
       discussTime: $('setDiscuss').value, voteTime: $('setVote').value,
-      tasksPerPlayer: $('setTasks').value, quizPerPlayer: $('setQuizN').value
+      tasksPerPlayer: $('setTasks').value, quizPerPlayer: $('setQuizN').value, level: $('setLevel').value
     }));
   });
   $('quizSave').onclick = () => {
@@ -239,12 +240,19 @@
     S.role = d.role;
     S.mates = d.mates;
     S.quiz = d.quiz || [];
+    S.level = d.level || 'normal';
+    S.runUntil = 0;
     S.x = d.x; S.y = d.y;
     S.others.clear();
     S.end = null; S.endShown = false;
     S.taskSig = '';
     $('endScreen').classList.add('hidden');
     show('gameScreen');
+    // 좁은 화면에서는 미션 목록을 접어서 시작
+    requestAnimationFrame(() => {
+      const w = $('view').clientWidth, closed = $('taskListWrap').classList.contains('closed');
+      if ((w < 700) !== closed) $('taskToggle').click();
+    });
     $('roleBadge').textContent = d.role === 'impostor' ? '나는 배신자' : '나는 대원';
     $('roleBadge').className = 'role-badge ' + d.role;
     if (!d.resume) showRole();
@@ -264,12 +272,44 @@
   }
 
   socket.on('teleport', d => { S.x = d.x; S.y = d.y; });
-  socket.on('didKill', () => { SFX.kill(); GFX.burst(S.x, S.y, '#ff4b5c', 16, 180, .6, 4); });
+  // 화면 흔들림 + 붉은 번쩍임
+  let shake = 0;
+  function hitFlash() { const h = $('hitFlash'); h.classList.remove('go'); void h.offsetWidth; h.classList.add('go'); }
+  function killBurst(x, y) {
+    GFX.burst(x, y, '#ffffff', 10, 320, .25, 5);
+    GFX.burst(x, y, '#ff4b5c', 26, 260, .8, 5);
+    GFX.burst(x, y, '#ffe66b', 18, 300, .6, 3);
+    GFX.burst(x, y, 'rgba(90,90,110,.7)', 14, 90, 1.4, 9);
+  }
+  socket.on('didKill', () => { SFX.kill(); shake = 1; hitFlash(); killBurst(S.x, S.y); });
+  socket.on('killFx', d => {
+    // 근처에서 제거를 목격하면 효과가 보임
+    if (S.teacher || !S.me || (S.me.alive && (d2(S.x, S.y, d.x, d.y) > 420 || !MAP.lineOfSight(S.x, S.y, d.x, d.y, doorsNow())))) {
+      if (S.teacher) killBurst(d.x, d.y);
+      return;
+    }
+    if (d2(S.x, S.y, d.x, d.y) < 5) return; // 내가 제거한 경우는 didKill에서 처리
+    killBurst(d.x, d.y); shake = Math.max(shake, .5); SFX.kill();
+  });
+  socket.on('ventFx', d => {
+    if (!S.me) return;
+    if (S.me.alive && (d2(S.x, S.y, d.x, d.y) > 450 || !MAP.lineOfSight(S.x, S.y, d.x, d.y, doorsNow()))) return;
+    GFX.burst(d.x, d.y, 'rgba(160,170,200,.7)', 16, 150, .6, 5);
+    if (d2(S.x, S.y, d.x, d.y) < 600) SFX.ventIn();
+  });
+  function showKillScene() {
+    const sc = $('killScene');
+    sc.querySelectorAll('.ks-half').forEach(h => h.style.setProperty('--c', colorOf(S.myPid)));
+    sc.classList.remove('go', 'hidden'); void sc.offsetWidth; sc.classList.add('go');
+    setTimeout(() => sc.classList.add('hidden'), 2600);
+  }
   socket.on('youDied', () => {
-    SFX.kill();
+    SFX.killed();
+    showKillScene();
+    shake = 1;
     closeTask();
     $('sabMenu').classList.add('hidden');
-    flash('제거당했어요…<br><small>유령이 되어 미션은 계속할 수 있어요</small>', 2800);
+    setTimeout(() => toast('유령이 되었어요. 벽을 통과해 다니며 미션을 계속할 수 있어요!'), 2600);
   });
 
   // ---------- 서버 상태 수신 ----------
@@ -321,6 +361,7 @@
   function applyCommon(d) {
     const prevPh = S.fxPhase, prevSab = S.sab, prevStage = S.meeting ? S.meeting.stage : null;
     S.fxPhase = d.ph;
+    if (prevPh !== d.ph) resetInput();
     if (prevPh === 'playing' && d.ph === 'meeting' && d.mt) {
       if (d.mt.reason === 'report') { showSplash('고장 난 대원 발견!'); SFX.report(); }
       else { showSplash('🚨 긴급회의!'); SFX.siren(); }
@@ -363,7 +404,6 @@
 
   // ---------- 입력 ----------
   const keys = new Set();
-  const joy = { x: 0, y: 0, active: false, id: null };
   window.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
     keys.add(e.code);
@@ -372,48 +412,122 @@
     if (e.code === 'KeyR') doReport();
     if (e.code === 'KeyQ') doKill();
     if (e.code === 'KeyV') doVent();
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') doRun();
     if (e.code === 'KeyF') openSabMenu();
     if (e.code === 'KeyM') { $('miniWrap').classList.toggle('big'); miniT = 0; }
   });
   window.addEventListener('keyup', e => keys.delete(e.code));
-  window.addEventListener('blur', () => keys.clear());
 
+  // ---------- 조작 칸 (조이스틱·방향 버튼·행동 버튼) ----------
   const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  if (isTouch) $('joy').classList.remove('hidden');
-  const joyEl = $('joy'), knob = $('joyKnob');
+  const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  const CTL = { split: lsGet('sc_ctl_split', isTouch ? '1' : '0') === '1', mode: lsGet('sc_ctl_mode', 'joy'), size: lsGet('sc_ctl_size', 'm') };
+  document.body.classList.toggle('touch', isTouch);
+
+  function applyCtl() {
+    document.body.classList.toggle('split', CTL.split);
+    ['s', 'm', 'l'].forEach(z => document.body.classList.toggle('btn-' + z, CTL.size === z));
+    $('joy').classList.toggle('hidden', CTL.mode !== 'joy');
+    $('dpad').classList.toggle('hidden', CTL.mode !== 'dpad');
+    document.querySelectorAll('#ctlMenu .seg').forEach(seg => {
+      const k = seg.dataset.k, cur = k === 'split' ? (CTL.split ? '1' : '0') : CTL[k];
+      seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === cur));
+    });
+    resetInput();
+    requestAnimationFrame(resize);
+  }
+
+  const zone = $('ctlLeft'), joyEl = $('joy'), knob = $('joyKnob'), dpad = $('dpad');
+  const joy = { x: 0, y: 0, id: null, cx: 0, cy: 0 };
   function joyMove(e) {
-    const r = joyEl.getBoundingClientRect();
-    let dx = e.clientX - (r.left + r.width / 2);
-    let dy = e.clientY - (r.top + r.height / 2);
-    const max = r.width / 2 - 10;
+    let dx = e.clientX - joy.cx, dy = e.clientY - joy.cy;
     const len = Math.hypot(dx, dy);
+    if (CTL.mode === 'dpad') {
+      dpad.querySelectorAll('span').forEach(sp => sp.classList.remove('on'));
+      if (len < 14) { joy.x = 0; joy.y = 0; return; }
+      const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+      joy.x = Math.round(Math.cos(ang) * 100) / 100; joy.y = Math.round(Math.sin(ang) * 100) / 100;
+      const on = d => dpad.querySelector(`[data-d="${d}"]`).classList.add('on');
+      if (joy.y < -0.3) on('up'); if (joy.y > 0.3) on('down'); if (joy.x < -0.3) on('left'); if (joy.x > 0.3) on('right');
+      return;
+    }
+    const max = 56;
     if (len > max) { dx = dx / len * max; dy = dy / len * max; }
     joy.x = dx / max; joy.y = dy / max;
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
   }
-  function joyEnd() { joy.active = false; joy.x = 0; joy.y = 0; knob.style.transform = ''; }
-  joyEl.addEventListener('pointerdown', e => { joy.active = true; joy.id = e.pointerId; joyEl.setPointerCapture(e.pointerId); joyMove(e); });
-  joyEl.addEventListener('pointermove', e => { if (joy.active && e.pointerId === joy.id) joyMove(e); });
-  joyEl.addEventListener('pointerup', joyEnd);
-  joyEl.addEventListener('pointercancel', joyEnd);
+  function joyEnd() {
+    joy.id = null; joy.x = 0; joy.y = 0;
+    knob.style.transform = '';
+    joyEl.classList.remove('active');
+    joyEl.style.left = ''; joyEl.style.top = '';
+    dpad.querySelectorAll('span').forEach(sp => sp.classList.remove('on'));
+  }
+  function resetInput() { joyEnd(); keys.clear(); }
+  zone.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (joy.id !== null) return; // 이미 다른 손가락으로 조작 중
+    joy.id = e.pointerId;
+    try { zone.setPointerCapture(e.pointerId); } catch (err) {}
+    if (CTL.mode === 'dpad') {
+      const r = dpad.getBoundingClientRect(); joy.cx = r.left + r.width / 2; joy.cy = r.top + r.height / 2;
+    } else if (CTL.split) {
+      // 따로 칸에서는 누른 곳이 조이스틱 중심이 됨
+      const zr = zone.getBoundingClientRect();
+      const px = Math.max(70, Math.min(zr.width - 70, e.clientX - zr.left)), py = Math.max(70, Math.min(zr.height - 70, e.clientY - zr.top));
+      joyEl.style.left = px + 'px'; joyEl.style.top = py + 'px';
+      joy.cx = zr.left + px; joy.cy = zr.top + py;
+    } else {
+      const r = joyEl.getBoundingClientRect(); joy.cx = r.left + r.width / 2; joy.cy = r.top + r.height / 2;
+    }
+    joyEl.classList.add('active');
+    joyMove(e);
+  });
+  zone.addEventListener('pointermove', e => { if (e.pointerId === joy.id) joyMove(e); });
+  // 다른 손가락이 떨어져도 조이스틱이 풀리지 않도록, 같은 손가락일 때만 멈춤
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => zone.addEventListener(ev, e => { if (e.pointerId === joy.id) joyEnd(); }));
+  ['pointerup', 'pointercancel'].forEach(ev => window.addEventListener(ev, e => { if (e.pointerId === joy.id) joyEnd(); }));
+  window.addEventListener('blur', resetInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetInput(); });
+  window.addEventListener('orientationchange', resetInput);
+  $('gameScreen').addEventListener('contextmenu', e => e.preventDefault());
 
-  $('btnUse').onclick = doUse;
-  $('btnReport').onclick = doReport;
-  $('btnKill').onclick = doKill;
-  $('btnVent').onclick = doVent;
-  $('btnSab').onclick = openSabMenu;
+  // 행동 버튼: 손가락이 닿는 순간 바로 실행 (click은 여러 손가락일 때 사라질 수 있음)
+  function bindAct(el, fn) {
+    el.addEventListener('pointerdown', e => { e.preventDefault(); if (!el.disabled) fn(); });
+    el.addEventListener('click', e => { if (e.detail === 0 && !el.disabled) fn(); }); // 키보드로 누를 때
+  }
+  bindAct($('btnUse'), doUse);
+  bindAct($('btnReport'), doReport);
+  bindAct($('btnKill'), doKill);
+  bindAct($('btnVent'), doVent);
+  bindAct($('btnRun'), doRun);
+  bindAct($('btnSab'), openSabMenu);
+
+  $('ctlBtn').onclick = () => { resetInput(); $('ctlMenu').classList.remove('hidden'); };
+  const closeCtl = () => { $('ctlMenu').classList.add('hidden'); resetInput(); };
+  $('ctlClose').onclick = closeCtl; $('ctlDone').onclick = closeCtl;
+  document.querySelectorAll('#ctlMenu .seg').forEach(seg => seg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    const k = seg.dataset.k, v = b.dataset.v;
+    if (k === 'split') { CTL.split = v === '1'; lsSet('sc_ctl_split', v); }
+    else { CTL[k] = v; lsSet('sc_ctl_' + k, v); }
+    applyCtl();
+  }));
+  applyCtl();
   $('taskToggle').onclick = () => {
     const w = $('taskListWrap');
     w.classList.toggle('closed');
     $('taskToggle').textContent = w.classList.contains('closed') ? '미션 ▸' : '미션 ▾';
   };
-  if (window.innerWidth < 700) $('taskToggle').click();
+
 
   // ---------- 주변 확인 ----------
   function nearby() {
     const res = { station: null, button: false, light: false, body: null, target: null, vent: null };
     const me = S.me;
-    if (!me || S.phase !== 'playing') return res;
+    if (!me || S.phase !== 'playing' || me.iv) return res;
 
     if (S.role === 'crew') {
       let best = MAP.useRange;
@@ -454,18 +568,51 @@
     const n = nearby();
     if (n.target !== null && S.me && S.me.kc === 0) socket.emit('kill', n.target);
   }
+  // 환풍구: 들어가기 → 연결된 환풍구 고르기 → 나오기
   function doVent() {
+    if (S.me && S.me.iv) { socket.emit('ventExit'); SFX.vent(); return; }
     const n = nearby();
     if (!n.vent) return;
+    resetInput();
     SFX.vent();
-    GFX.burst(S.x, S.y, 'rgba(160,170,200,.6)', 14, 140, .5, 5);
     socket.emit('vent');
+  }
+  let ventSig = '';
+  function updateVentBar() {
+    const iv = S.me && S.me.iv && S.phase === 'playing' ? S.me.iv : null;
+    const bar = $('ventBar');
+    if (!iv) { bar.classList.add('hidden'); ventSig = ''; return; }
+    if (ventSig === iv) return;
+    ventSig = iv;
+    const cur = MAP.vents.find(v => v.id === iv);
+    const roomOf = v => { const r = MAP.rooms.find(r => v.x >= r.x && v.x <= r.x + r.w && v.y >= r.y && v.y <= r.y + r.h); return r ? r.name : '복도'; };
+    const links = MAP.vents.filter(v => v.g === cur.g && v.id !== cur.id);
+    bar.innerHTML = `<div class="vb-title">환풍구 안 · ${roomOf(cur)} (다른 사람에게 안 보여요)</div>` +
+      links.map(v => `<button data-v="${v.id}">➜ ${roomOf(v)}</button>`).join('') +
+      '<button class="exit" data-exit="1">나가기</button>';
+    bar.classList.remove('hidden');
+  }
+  $('ventBar').addEventListener('pointerdown', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    e.preventDefault();
+    if (b.dataset.exit) { socket.emit('ventExit'); SFX.vent(); }
+    else { socket.emit('ventMove', b.dataset.v); SFX.ventIn(); ventSig = ''; }
+  });
+
+  // 달리기 (대기시간 있음)
+  function doRun() {
+    if (!S.me || S.phase !== 'playing' || S.me.iv || S.me.rc > 0 || performance.now() < (S.runUntil || 0) + 500) return;
+    S.runUntil = performance.now() + MAP.sprintMs;
+    S.me.rc = Math.ceil(MAP.sprintCooldown / 1000);
+    socket.emit('sprint');
+    SFX.sprint();
   }
 
   // ---------- 사보타주 메뉴 ----------
   $('sabRooms').innerHTML = MAP.rooms.map(r => `<button data-room="${r.id}">${r.name}</button>`).join('');
   function openSabMenu() {
     if (S.role !== 'impostor' || !S.me || !S.me.alive || S.me.sc > 0 || S.sab) return;
+    resetInput();
     $('sabMenu').classList.remove('hidden');
   }
   $('sabClose').onclick = () => $('sabMenu').classList.add('hidden');
@@ -497,6 +644,12 @@
     if (!me.alive && S.role === 'impostor') $('ghostNotice').textContent = '유령이 되었어요. 남은 배신자를 응원해 주세요!';
 
     const n = nearby();
+    updateVentBar();
+    const running = performance.now() < (S.runUntil || 0);
+    $('btnRun').classList.toggle('running', running);
+    $('runCd').textContent = !running && me.rc > 0 ? me.rc : '';
+    $('btnRun').classList.toggle('cooling', !running && me.rc > 0);
+    $('btnRun').disabled = !!me.iv || (!running && me.rc > 0);
     $('btnUse').disabled = !(n.station || n.button || n.light);
     $('btnUse').textContent = n.light ? '수리' : (!n.station && n.button ? '긴급회의' : '사용');
     $('btnReport').disabled = n.body === null;
@@ -510,7 +663,8 @@
       $('sabCd').textContent = me.sc > 0 && !S.sab ? me.sc : '';
       $('btnSab').classList.toggle('cooling', me.sc > 0 && !S.sab);
       $('btnSab').disabled = me.sc > 0 || !!S.sab;
-      $('btnVent').disabled = !n.vent;
+      $('btnVent').disabled = !n.vent && !me.iv;
+      $('btnVent').textContent = me.iv ? '나가기' : '환풍구';
     }
 
     const sig = JSON.stringify(me.tasks);
@@ -556,7 +710,8 @@
   let W = 0, H = 0, dpr = 1;
   function resize() {
     dpr = Q.hq ? Math.min(2, window.devicePixelRatio || 1) : 1;
-    W = window.innerWidth; H = window.innerHeight;
+    const vr = $('view').getBoundingClientRect();
+    W = Math.max(1, Math.round(vr.width) || window.innerWidth); H = Math.max(1, Math.round(vr.height) || window.innerHeight);
     cv.width = W * dpr; cv.height = H * dpr;
   }
   window.addEventListener('resize', resize);
@@ -698,6 +853,11 @@
     const canSee = (x, y) => !alive || (d2(S.x, S.y, x, y) <= V + 20 && MAP.lineOfSight(S.x, S.y, x, y, doors));
 
     ctx.save();
+    if (shake > 0) {
+      const a = shake * 14;
+      ctx.translate((Math.random() - .5) * a, (Math.random() - .5) * a);
+      shake = Math.max(0, shake - dt * 2.2);
+    }
     ctx.translate(cx, cy);
     ctx.scale(zoom, zoom);
     ctx.translate(-camX, -camY);
@@ -730,15 +890,35 @@
 
     const list = [];
     for (const [pid, o] of S.others) if (canSee(o.x, o.y)) list.push({ pid, ...o });
-    if (!T) list.push({ pid: S.myPid, x: S.x, y: S.y, f: S.f, m: S.moving ? 1 : 0, g: alive ? 0 : 1 });
+    const inVent = !T && me && me.iv;
+    if (!T && !inVent) list.push({ pid: S.myPid, x: S.x, y: S.y, f: S.f, m: S.moving ? 1 : 0, g: alive ? 0 : 1, run: performance.now() < (S.runUntil || 0) });
     list.sort((a, b) => a.y - b.y);
     for (const p of list) {
-      if (Q.hq && p.m && !p.g && Math.random() < dt * 6) GFX.burst(p.x, p.y + 18, 'rgba(200,210,255,.45)', 1, 25, .5, 3);
+      const running = p.run || (!T && p.row && p.row[6]);
+      if (Q.hq && p.m && !p.g && Math.random() < dt * (running ? 14 : 6)) GFX.burst(p.x, p.y + 18, 'rgba(200,210,255,.45)', 1, running ? 50 : 25, .5, running ? 4 : 3);
       const isImp = T ? (p.row && p.row[6]) : (S.role === 'impostor' && (S.mates.includes(p.pid) || p.pid === S.myPid));
-      GFX.drawBot(ctx, p.x, p.y, colorOf(p.pid), p.f, p.m, t, p.g, T && isImp ? '#ff4b5c' : null, T ? 1.7 : 1, Q.hq);
+      if (T && p.row && p.row[10]) { ctx.globalAlpha = .45; } // 관리자 화면: 환풍구 안
+      if (p.g) GFX.drawGhost(ctx, p.x, p.y, colorOf(p.pid), p.f, t, Q.hq, T ? 1.7 : 1);
+      else {
+        if (running && Q.hq) { // 달릴 때 잔상
+          ctx.globalAlpha = .25; GFX.drawBot(ctx, p.x - p.f * 16, p.y, colorOf(p.pid), p.f, p.m, t, 0, null, T ? 1.7 : 1, false); ctx.globalAlpha = 1;
+        }
+        GFX.drawBot(ctx, p.x, p.y, colorOf(p.pid), p.f, p.m, t, 0, T && isImp ? '#ff4b5c' : null, T ? 1.7 : 1, Q.hq);
+      }
+      ctx.globalAlpha = 1;
       GFX.drawName(ctx, p.x, p.y - (T ? 66 : 42), nameOf(p.pid), isImp ? '#ff6b78' : (p.g ? 'rgba(255,255,255,.6)' : '#fff'), T ? 34 : 14, Q.hq);
     }
-    if (Q.hq) GFX.drawParts(ctx, dt);
+    if (inVent) {
+      // 환풍구 안: 눈만 빼꼼
+      const v = MAP.vents.find(v => v.id === me.iv);
+      if (v) {
+        ctx.fillStyle = '#000'; GFX.rr(ctx, v.x - 22, v.y - 12, 44, 24, 6); ctx.fill();
+        ctx.fillStyle = '#ff4b5c';
+        const blink = Math.sin(t / 300) > -.9 ? 4 : 1;
+        ctx.fillRect(v.x - 10, v.y - 3, 6, blink); ctx.fillRect(v.x + 4, v.y - 3, 6, blink);
+      }
+    }
+    GFX.drawParts(ctx, dt);
     ctx.restore();
 
     if (alive && S.phase === 'playing') drawDarkness(visionPolygon(S.x, S.y, V, doors), cx, cy, camX, camY, zoom, V);
@@ -777,7 +957,7 @@
     mctx.fillStyle = colorOf(S.myPid); mctx.strokeStyle = '#fff'; mctx.lineWidth = 2 * u;
     mctx.beginPath(); mctx.arc(S.x * s, S.y * s, r, 0, 7); mctx.fill(); mctx.stroke();
   }
-  mini.addEventListener('click', e => { e.stopPropagation(); $('miniWrap').classList.toggle('big'); miniT = 0; });
+  mini.addEventListener('click', e => { e.stopPropagation(); resetInput(); $('miniWrap').classList.toggle('big'); miniT = 0; });
   $('miniWrap').addEventListener('click', e => { if (e.target === $('miniWrap')) { $('miniWrap').classList.remove('big'); miniT = 0; } });
 
   // ---------- 이동 ----------
@@ -791,14 +971,24 @@
     const len = Math.hypot(ix, iy);
     if (len > 1) { ix /= len; iy /= len; }
 
+    if (S.me && S.me.iv) { S.moving = false; return; } // 환풍구 안
     if (len > .15) {
-      let doors = doorsNow();
-      if (doors && !MAP.isWalkable(S.x, S.y, doors)) doors = null; // 문에 끼었으면 빠져나올 수 있게
-      const sp = MAP.speed * dt;
-      const nx = S.x + ix * sp;
-      if (MAP.isWalkable(nx, S.y, doors)) S.x = nx;
-      const ny = S.y + iy * sp;
-      if (MAP.isWalkable(S.x, ny, doors)) S.y = ny;
+      const running = performance.now() < (S.runUntil || 0);
+      const ghost = S.me && !S.me.alive;
+      const sp = MAP.speed * (running ? MAP.sprintMul : 1) * (ghost ? MAP.ghostMul : 1) * dt;
+      if (ghost) {
+        // 유령은 벽을 통과 (맵 밖으로만 못 나감)
+        S.x = Math.max(0, Math.min(MAP.width, S.x + ix * sp));
+        S.y = Math.max(0, Math.min(MAP.height, S.y + iy * sp));
+      } else {
+        let doors = doorsNow();
+        if (doors && !MAP.isWalkable(S.x, S.y, doors)) doors = null; // 문에 끼었으면 빠져나올 수 있게
+        const nx = S.x + ix * sp;
+        if (MAP.isWalkable(nx, S.y, doors)) S.x = nx;
+        const ny = S.y + iy * sp;
+        if (MAP.isWalkable(S.x, ny, doors)) S.y = ny;
+      }
+      if (running && Q.hq && Math.random() < dt * 25) GFX.burst(S.x - ix * 14, S.y + 16, 'rgba(200,230,255,.55)', 1, 40, .45, 4);
       if (Math.abs(ix) > .15) S.f = ix < 0 ? -1 : 1;
       S.moving = true;
     } else S.moving = false;
@@ -817,7 +1007,7 @@
     const dt = Math.min(.05, (t - last) / 1000);
     last = t;
     if (!$('gameScreen').classList.contains('hidden')) {
-      const menuOpen = !$('sabMenu').classList.contains('hidden');
+      const menuOpen = !$('sabMenu').classList.contains('hidden') || !$('ctlMenu').classList.contains('hidden');
       if (!S.teacher && S.phase === 'playing' && !S.task && !menuOpen && S.me) {
         updateMove(dt);
         sendMove(t);
@@ -853,6 +1043,7 @@
       else socket.emit('task', st.id);
       setTimeout(closeTask, 700);
     };
+    resetInput();
     const cleanup = MINIGAMES[kind](body, done) || (() => {});
     S.task = { kind, st, cleanup };
     S.moving = false;
@@ -866,12 +1057,23 @@
   }
   $('taskClose').onclick = closeTask;
 
+  // 미션 난이도 (선생님이 대기실에서 선택)
+  const LEVELS = {
+    easy:   { wires: 4, nums: 10, dl: 6000, drop: false, fuel: 2500, leak: 0,  calHits: 3, calW: 22, calSpeed: 55, swipe: [0.35, 2.5], trash: 2000, rocks: 8,  rockSpd: 1,    lock: 3000 },
+    normal: { wires: 5, nums: 12, dl: 8000, drop: true,  fuel: 3500, leak: 18, calHits: 4, calW: 18, calSpeed: 70, swipe: [0.45, 2.0], trash: 3000, rocks: 11, rockSpd: 1.25, lock: 4000 },
+    hard:   { wires: 6, nums: 15, dl: 10000, drop: true, fuel: 4500, leak: 30, calHits: 5, calW: 15, calSpeed: 85, swipe: [0.55, 1.6], trash: 4000, rocks: 14, rockSpd: 1.5,  lock: 5000 }
+  };
+  const LV = () => LEVELS[S.level] || LEVELS.normal;
+
   const MINIGAMES = {
     wires(root, done) {
-      const cols = ['#ff4d4d', '#3d8bff', '#ffd23f', '#c64dff'];
-      const L = shuffle([0, 1, 2, 3]), R = shuffle([0, 1, 2, 3]);
-      root.innerHTML = `<div class="tg-title">같은 색 전선끼리 연결하세요</div>
-        <div class="wires"><svg width="300" height="240"></svg>
+      const all = ['#ff4d4d', '#3d8bff', '#ffd23f', '#c64dff', '#3ee07a', '#ff9a3d'];
+      const n = LV().wires, cols = all.slice(0, n);
+      const idx = [...Array(n).keys()];
+      const L = shuffle(idx), R = shuffle(idx);
+      const H = 8 + n * 52;
+      root.innerHTML = `<div class="tg-title">같은 색 전선끼리 연결하세요 (${n}개)</div>
+        <div class="wires" style="height:${H}px"><svg width="300" height="${H}"></svg>
         <div class="wcol l">${L.map((c, i) => `<button data-i="${i}" style="--c:${cols[c]}"></button>`).join('')}</div>
         <div class="wcol r">${R.map((c, i) => `<button data-i="${i}" style="--c:${cols[c]}"></button>`).join('')}</div></div>`;
       const svg = root.querySelector('svg');
@@ -891,14 +1093,19 @@
             `<line x1="50" y1="${rowY(sel)}" x2="250" y2="${rowY(ri)}" stroke="${cols[L[sel]]}" stroke-width="10" stroke-linecap="round"/>`);
           lb.classList.add('ok'); b.classList.add('ok'); lb.classList.remove('sel');
           sel = null;
-          if (++count === 4) setTimeout(done, 250);
-        } else shakeEl(root.querySelector('.wires'));
+          if (++count === n) setTimeout(done, 250);
+        } else {
+          // 틀리면 선택이 풀림
+          root.querySelectorAll('.wcol.l button').forEach(x => x.classList.remove('sel')); sel = null;
+          shakeEl(root.querySelector('.wires'));
+        }
       });
     },
 
     numbers(root, done) {
-      const nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-      root.innerHTML = `<div class="tg-title">1부터 10까지 순서대로 누르세요</div>
+      const N = LV().nums;
+      const nums = shuffle([...Array(N).keys()].map(i => i + 1));
+      root.innerHTML = `<div class="tg-title">1부터 ${N}까지 순서대로 누르세요</div>
         <div class="num-grid">${nums.map(n => `<button data-n="${n}">${n}</button>`).join('')}</div>`;
       let next = 1;
       const grid = root.querySelector('.num-grid');
@@ -906,63 +1113,83 @@
         const b = e.target.closest('button'); if (!b) return;
         if (+b.dataset.n === next) {
           b.classList.add('ok');
-          if (++next > 10) setTimeout(done, 200);
+          if (++next > N) setTimeout(done, 200);
         } else {
           next = 1;
-          grid.querySelectorAll('button').forEach(x => x.classList.remove('ok'));
+          // 틀리면 처음부터, 숫자 위치도 다시 섞임
+          const again = shuffle([...Array(N).keys()].map(i => i + 1));
+          grid.innerHTML = again.map(n => `<button data-n="${n}">${n}</button>`).join('');
           shakeEl(grid);
         }
       };
     },
 
     download(root, done) {
+      const lv = LV();
       root.innerHTML = `<div class="tg-title">데이터를 본부로 업로드하세요</div>
         <div class="bar"><div class="bar-fill"></div></div>
         <p id="dlText" class="hint">버튼을 누르면 업로드가 시작돼요</p>
         <button class="btn btn-main" id="dlBtn">업로드 시작</button>`;
-      let timer = null;
-      root.querySelector('#dlBtn').onclick = e => {
-        e.target.disabled = true;
-        const start = performance.now();
+      let timer = null, progress = 0, paused = false;
+      const dropAt = lv.drop ? 30 + Math.random() * 40 : 999;
+      let dropped = false;
+      const btn = root.querySelector('#dlBtn');
+      btn.onclick = () => {
+        if (paused) { paused = false; btn.disabled = true; btn.textContent = '업로드 중'; return; }
+        btn.disabled = true; btn.textContent = '업로드 중';
+        let lastT = performance.now();
         timer = setInterval(() => {
-          const p = (performance.now() - start) / 6000 * 100; // 6초
-          root.querySelector('.bar-fill').style.width = Math.min(100, p) + '%';
-          root.querySelector('#dlText').textContent = `업로드 중… ${Math.min(100, Math.round(p))}%`;
-          if (p >= 100) { clearInterval(timer); timer = null; done(); }
+          const t = performance.now(), dt = t - lastT; lastT = t;
+          if (paused) return;
+          progress = Math.min(100, progress + dt / lv.dl * 100);
+          root.querySelector('.bar-fill').style.width = progress + '%';
+          root.querySelector('#dlText').textContent = `업로드 중… ${Math.round(progress)}%`;
+          if (!dropped && progress >= dropAt) {
+            // 중간에 연결이 끊김 → 다시 연결 버튼을 눌러야 이어짐
+            dropped = true; paused = true;
+            root.querySelector('#dlText').textContent = '⚠️ 연결이 끊겼어요! 다시 연결하세요';
+            btn.disabled = false; btn.textContent = '다시 연결';
+            SFX.wrong();
+          }
+          if (progress >= 100) { clearInterval(timer); timer = null; done(); }
         }, 100);
       };
       return () => timer && clearInterval(timer);
     },
 
     fuel(root, done) {
-      root.innerHTML = `<div class="tg-title">버튼을 꾹 눌러 연료를 채우세요</div>
+      const lv = LV();
+      root.innerHTML = `<div class="tg-title">버튼을 꾹 눌러 연료를 가득 채우세요</div>
         <div class="fuel-tank"><div class="fuel-level"></div></div>
+        <p class="hint">${lv.leak ? '손을 떼면 연료가 새어 나가요!' : ''}</p>
         <button class="btn btn-main hold-btn">꾹 누르기</button>`;
       let level = 0, holding = false, finished = false;
-      const btn = root.querySelector('.hold-btn'), lv = root.querySelector('.fuel-level');
+      const btn = root.querySelector('.hold-btn'), lv2 = root.querySelector('.fuel-level');
       let lastT = performance.now();
-      btn.addEventListener('pointerdown', e => { holding = true; lastT = performance.now(); btn.setPointerCapture(e.pointerId); });
+      btn.addEventListener('pointerdown', e => { holding = true; lastT = performance.now(); try { btn.setPointerCapture(e.pointerId); } catch (err) {} });
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => btn.addEventListener(ev, () => holding = false));
       const timer = setInterval(() => {
         const t = performance.now(), dt = t - lastT;
         lastT = t;
-        if (!holding || finished) return;
-        level = Math.min(100, level + dt / 2500 * 100); // 2.5초 동안 누르면 가득
-        lv.style.height = level + '%';
+        if (finished) return;
+        if (holding) level = Math.min(100, level + dt / lv.fuel * 100);
+        else if (lv.leak) level = Math.max(0, level - dt / 1000 * lv.leak);
+        lv2.style.height = level + '%';
         if (level >= 100) { finished = true; done(); }
       }, 50);
       return () => clearInterval(timer);
     },
 
     calibrate(root, done) {
-      root.innerHTML = `<div class="tg-title">초록 칸에서 멈추세요 (3번)</div>
-        <div class="cal-dots">○○○</div>
+      const lv = LV(), need = lv.calHits;
+      root.innerHTML = `<div class="tg-title">초록 칸에서 멈추세요 (${need}번)</div>
+        <div class="cal-dots">${'○'.repeat(need)}</div>
         <div class="cal-track"><div class="cal-zone"></div><div class="cal-needle"></div></div>
         <button class="btn btn-main" id="calBtn">멈춰!</button>`;
       const zone = root.querySelector('.cal-zone'), needle = root.querySelector('.cal-needle'), dots = root.querySelector('.cal-dots');
-      let pos = 0, dir = 1, speed = 55, hits = 0, zStart = 0, zWidth = 22, raf = null, lastT = performance.now();
+      let pos = 0, dir = 1, speed = lv.calSpeed, hits = 0, zStart = 0, zWidth = lv.calW, raf = null, lastT = performance.now();
       function newZone() {
-        zWidth = 22 - hits * 4;
+        zWidth = Math.max(7, lv.calW - hits * 3);
         zStart = 8 + Math.random() * (84 - zWidth);
         zone.style.left = zStart + '%'; zone.style.width = zWidth + '%';
       }
@@ -977,28 +1204,35 @@
       newZone();
       raf = requestAnimationFrame(loop);
       root.querySelector('#calBtn').onclick = () => {
-        if (hits >= 3) return;
+        if (hits >= need) return;
         if (pos >= zStart && pos <= zStart + zWidth) {
           hits++;
-          dots.textContent = '●'.repeat(hits) + '○'.repeat(3 - hits);
           speed += 25;
-          if (hits === 3) { cancelAnimationFrame(raf); setTimeout(done, 250); }
+          if (hits === need) { dots.textContent = '●'.repeat(need); cancelAnimationFrame(raf); setTimeout(done, 250); }
           else newZone();
-        } else shakeEl(root.querySelector('.cal-track'));
+        } else {
+          // 틀리면 한 칸 뒤로
+          hits = Math.max(0, hits - 1);
+          shakeEl(root.querySelector('.cal-track'));
+          newZone();
+        }
+        if (hits < need) dots.textContent = '●'.repeat(hits) + '○'.repeat(need - hits);
       };
       return () => cancelAnimationFrame(raf);
     },
 
     swipe(root, done) {
+      const [minT, maxT] = LV().swipe;
       root.innerHTML = `<div class="tg-title">카드를 오른쪽 끝까지 밀어 긁으세요</div>
         <div class="swipe-track"><div class="swipe-card">ID 카드</div></div>
-        <div class="swipe-msg hint">너무 빠르지도, 느리지도 않게!</div>`;
+        <div class="swipe-msg hint">너무 빠르지도, 느리지도 않게! (${minT}~${maxT}초)</div>`;
       const track = root.querySelector('.swipe-track'), card = root.querySelector('.swipe-card'), msg = root.querySelector('.swipe-msg');
       let dragging = false, startX = 0, startT = 0, x = 0, finished = false;
       const maxX = () => track.clientWidth - card.offsetWidth - 8;
       card.addEventListener('pointerdown', e => {
         if (finished) return;
-        dragging = true; startX = e.clientX - x; startT = performance.now(); card.setPointerCapture(e.pointerId);
+        dragging = true; startX = e.clientX - x; startT = performance.now();
+        try { card.setPointerCapture(e.pointerId); } catch (err) {}
       });
       card.addEventListener('pointermove', e => {
         if (!dragging) return;
@@ -1010,8 +1244,8 @@
         dragging = false;
         const time = (performance.now() - startT) / 1000;
         if (x >= maxX() - 4) {
-          if (time < 0.35) msg.textContent = '너무 빨라요! 다시 해 보세요';
-          else if (time > 2.5) msg.textContent = '너무 느려요! 다시 해 보세요';
+          if (time < minT) msg.textContent = '너무 빨라요! 다시 해 보세요';
+          else if (time > maxT) msg.textContent = '너무 느려요! 다시 해 보세요';
           else { finished = true; msg.textContent = '인식 완료!'; setTimeout(done, 300); return; }
         } else msg.textContent = '끝까지 밀어 주세요';
         x = 0; card.style.transform = '';
@@ -1022,13 +1256,14 @@
     },
 
     trash(root, done) {
-      root.innerHTML = `<div class="tg-title">레버를 끝까지 내려 2초 버티세요</div>
+      const holdMs = LV().trash;
+      root.innerHTML = `<div class="tg-title">레버를 끝까지 내려 ${holdMs / 1000}초 버티세요</div>
         <div class="trash-wrap"><div class="trash-bin"><div class="trash-fill"></div></div>
         <div class="lever-track"><div class="lever-knob"></div></div></div>`;
       const track = root.querySelector('.lever-track'), knobEl = root.querySelector('.lever-knob'), fill = root.querySelector('.trash-fill');
       let dragging = false, startY = 0, y = 0, amount = 100, finished = false, lastT = performance.now();
       const maxY = () => track.clientHeight - knobEl.offsetHeight;
-      knobEl.addEventListener('pointerdown', e => { dragging = true; startY = e.clientY - y; knobEl.setPointerCapture(e.pointerId); });
+      knobEl.addEventListener('pointerdown', e => { dragging = true; startY = e.clientY - y; try { knobEl.setPointerCapture(e.pointerId); } catch (err) {} });
       knobEl.addEventListener('pointermove', e => {
         if (!dragging) return;
         y = Math.max(0, Math.min(maxY(), e.clientY - startY));
@@ -1041,7 +1276,7 @@
         const t = performance.now(), dt = t - lastT; lastT = t;
         if (finished) return;
         if (dragging && y >= maxY() - 6) {
-          amount = Math.max(0, amount - dt / 2000 * 100);
+          amount = Math.max(0, amount - dt / holdMs * 100);
           fill.style.height = amount + '%';
           if (amount <= 0) { finished = true; done(); }
         }
@@ -1050,7 +1285,8 @@
     },
 
     asteroids(root, done) {
-      root.innerHTML = `<div class="tg-title">운석 8개를 눌러 부수세요 (<span id="astN">0</span>/8)</div>
+      const lv = LV(), need = lv.rocks;
+      root.innerHTML = `<div class="tg-title">운석 ${need}개를 눌러 부수세요 (<span id="astN">0</span>/${need})</div>
         <div class="astro-field"></div>`;
       const field = root.querySelector('.astro-field'), counter = root.querySelector('#astN');
       let hits = 0, raf = null, lastT = performance.now(), spawnAcc = 0;
@@ -1059,21 +1295,24 @@
         const el = document.createElement('button');
         el.className = 'astro';
         el.setAttribute('aria-label', '운석');
-        const r = { el, x: 320, y: 20 + Math.random() * 190, vx: -(60 + Math.random() * 70), vy: (Math.random() - .5) * 40 };
+        const small = Math.random() < .35;
+        if (small) { el.style.width = '28px'; el.style.height = '28px'; el.style.margin = '-14px 0 0 -14px'; }
+        const r = { el, x: 320, y: 20 + Math.random() * 190, vx: -(60 + Math.random() * 70) * lv.rockSpd, vy: (Math.random() - .5) * 50 };
         el.addEventListener('pointerdown', e => {
           e.preventDefault();
           el.remove(); rocks.splice(rocks.indexOf(r), 1);
           counter.textContent = ++hits;
-          if (hits >= 8) { cancelAnimationFrame(raf); setTimeout(done, 200); }
+          if (hits >= need) { cancelAnimationFrame(raf); setTimeout(done, 200); }
         });
         field.appendChild(el); rocks.push(r);
       }
       function loop(t) {
         const dt = Math.min(.05, (t - lastT) / 1000); lastT = t;
         spawnAcc += dt;
-        if (spawnAcc > .55 && rocks.length < 5) { spawnAcc = 0; spawn(); }
+        if (spawnAcc > .5 && rocks.length < 5) { spawnAcc = 0; spawn(); }
         for (const r of rocks.slice()) {
           r.x += r.vx * dt; r.y += r.vy * dt;
+          if (r.y < 10 || r.y > 220) r.vy *= -1;
           if (r.x < -30) { r.el.remove(); rocks.splice(rocks.indexOf(r), 1); continue; }
           r.el.style.left = r.x + 'px'; r.el.style.top = r.y + 'px';
         }
@@ -1090,6 +1329,7 @@
         root.querySelector('#qOk').onclick = done;
         return;
       }
+      const lock = LV().lock;
       let lockTimer = null;
       function ask(prevIdx) {
         let idx = Math.floor(Math.random() * S.quiz.length);
@@ -1103,9 +1343,10 @@
           const b = e.target.closest('button'); if (!b || b.disabled) return;
           if (+b.dataset.i === q.a) { done(); return; }
           b.classList.add('wrong');
+          SFX.wrong();
           root.querySelectorAll('.quiz-c button').forEach(x => x.disabled = true);
-          root.querySelector('#qMsg').textContent = '틀렸어요! 3초 뒤 다른 문제가 나와요';
-          lockTimer = setTimeout(() => ask(idx), 3000);
+          root.querySelector('#qMsg').textContent = `틀렸어요! ${lock / 1000}초 뒤 다른 문제가 나와요`;
+          lockTimer = setTimeout(() => ask(idx), lock);
         };
       }
       ask(-1);

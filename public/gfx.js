@@ -209,7 +209,7 @@ window.GFX = (() => {
       m.globalAlpha = .6; m.fillStyle = '#000'; m.fillRect(d.x, d.y, d.w, d.h); m.globalAlpha = 1;
     }));
 
-    DECOR.forEach(([t, x, y]) => drawDecor(m, t, x, y));
+    DECOR.forEach(([t, x, y]) => drawDecor(m, t, Math.round(x * (MAP.scale || 1)), Math.round(y * (MAP.scale || 1))));
 
     // 방 이름
     m.font = '36px Jua, sans-serif';
@@ -337,6 +337,43 @@ window.GFX = (() => {
     ctx.restore();
   }
 
+  // 유령: 후광을 단 반투명 영혼 모양 (발 없이 꼬리가 흔들림)
+  function drawGhost(ctx, x, y, color, f, t, hq, scale) {
+    ctx.save();
+    const bob = Math.sin(t / 380 + x * .01) * 5;
+    ctx.translate(x, y + bob - 6);
+    if (scale) ctx.scale(scale, scale);
+    ctx.globalAlpha = .62;
+    if (hq) { ctx.shadowColor = '#bff7ff'; ctx.shadowBlur = 18; }
+    // 몸 + 흔들리는 꼬리
+    const g = ctx.createLinearGradient(0, -20, 0, 30);
+    g.addColorStop(0, 'rgba(235,252,255,.95)'); g.addColorStop(1, 'rgba(160,230,255,.05)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, -2, 18, Math.PI, 0);
+    const w = Math.sin(t / 160) * 4;
+    ctx.lineTo(18, 14);
+    ctx.quadraticCurveTo(12, 22 + w, 6, 16);
+    ctx.quadraticCurveTo(0, 30 - w, -6, 16);
+    ctx.quadraticCurveTo(-12, 22 + w, -18, 14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = color; ctx.lineWidth = 2.5; ctx.stroke();
+    // 얼굴
+    ctx.globalAlpha = .8;
+    ctx.fillStyle = '#1a2033';
+    rr(ctx, -10 + f * 2, -10, 20, 11, 4); ctx.fill();
+    ctx.fillStyle = '#9ff3ff';
+    ctx.beginPath(); ctx.arc(-4 + f * 2, -5, 2, 0, 7); ctx.arc(4 + f * 2, -5, 2, 0, 7); ctx.fill();
+    // 후광
+    ctx.globalAlpha = .9;
+    if (hq) { ctx.shadowColor = '#ffe66b'; ctx.shadowBlur = 12; }
+    ctx.strokeStyle = '#ffe66b'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.ellipse(0, -27, 12, 4, 0, 0, 7); ctx.stroke();
+    ctx.restore();
+  }
+
   function drawBrokenBot(ctx, x, y, color, t, hq) {
     ctx.save();
     ctx.translate(x, y);
@@ -398,5 +435,5 @@ window.GFX = (() => {
     ctx.globalAlpha = 1;
   }
 
-  return { rr, shade, buildMap, buildMini, drawBot, drawBrokenBot, drawName, burst, drawParts };
+  return { rr, shade, buildMap, buildMini, drawBot, drawGhost, drawBrokenBot, drawName, burst, drawParts };
 })();

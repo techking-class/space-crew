@@ -99,20 +99,33 @@
     { id: 'v13', g: 4, x: 2800, y: 1040 }
   ];
 
+  // ---- 맵 크기 배율 (1.2 = 기존보다 20% 넓게) ----
+  const SCALE = 1.2;
+  const sc = v => Math.round(v * SCALE);
+  rooms.forEach(r => { r.x = sc(r.x); r.y = sc(r.y); r.w = sc(r.w); r.h = sc(r.h); });
+  corridors.forEach(c => { c.x = sc(c.x); c.y = sc(c.y); c.w = sc(c.w); c.h = sc(c.h); });
+  stations.forEach(st => { st.x = sc(st.x); st.y = sc(st.y); });
+  vents.forEach(v => { v.x = sc(v.x); v.y = sc(v.y); });
+
   const MAP = {
-    width: 3200,
-    height: 2250,
+    scale: SCALE,
+    width: sc(3200),
+    height: sc(2250),
     rooms,
     corridors,
     walkable: rooms.concat(corridors),
     stations,
     taskTypes,
     vents,
-    button: { x: 1300, y: 375 },
-    lightPanel: { x: 820, y: 1200 },
-    spawn: { x: 1300, y: 375, r: 140 },
+    button: { x: sc(1300), y: sc(375) },
+    lightPanel: { x: sc(820), y: sc(1200) },
+    spawn: { x: sc(1300), y: sc(375), r: sc(140) },
     playerRadius: 18,
-    speed: 230,
+    speed: 240,
+    sprintMul: 1.7,       // 달리기 속도 배율
+    sprintMs: 2500,       // 달리기 지속 시간
+    sprintCooldown: 12000, // 달리기 대기시간 (누른 순간부터)
+    ghostMul: 1.25,       // 유령 이동 속도 배율
     useRange: 80,
     killRange: 90,
     reportRange: 110,

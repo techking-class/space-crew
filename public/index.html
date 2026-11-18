@@ -77,6 +77,9 @@
               <label>일반 미션 수
                 <select id="setTasks"><option value="3">3개</option><option value="4">4개</option><option value="5">5개</option><option value="6">6개</option><option value="7">7개</option></select>
               </label>
+              <label>미션 난이도
+                <select id="setLevel"><option value="easy">쉬움</option><option value="normal">보통</option><option value="hard">어려움</option></select>
+              </label>
               <label>퀴즈 미션 수
                 <select id="setQuizN"><option value="0">0개</option><option value="1">1개</option><option value="2">2개</option><option value="3">3개</option></select>
               </label>
@@ -112,44 +115,59 @@
 
   <!-- 게임 화면 -->
   <section id="gameScreen" class="hidden">
-    <canvas id="cv"></canvas>
+    <!-- 게임 화면 영역 -->
+    <div id="view">
+      <canvas id="cv"></canvas>
 
-    <div id="hudTop">
-      <div class="progress-wrap">
-        <span>전체 미션</span>
-        <div class="progress"><div id="progressFill"></div></div>
+      <div id="hudTop">
+        <div class="progress-wrap">
+          <span>전체 미션</span>
+          <div class="progress"><div id="progressFill"></div></div>
+        </div>
+        <div id="sabBanner" class="sab-banner hidden"></div>
       </div>
-      <div id="sabBanner" class="sab-banner hidden"></div>
+
+      <div id="taskPanel">
+        <button id="taskToggle" class="task-toggle">미션 ▾</button>
+        <div id="taskListWrap">
+          <div id="roleBadge" class="role-badge"></div>
+          <ul id="taskList"></ul>
+        </div>
+      </div>
+
+      <div id="miniWrap" class="mini-wrap">
+        <canvas id="mini" class="mini" aria-label="미니맵 (누르면 크게 보기)"></canvas>
+        <div class="mini-btns">
+          <button id="ctlBtn" class="tiny-btn">🎮 조작</button>
+          <button id="soundBtn" class="tiny-btn" aria-label="소리 켜기/끄기">🔊</button>
+          <button id="gfxBtn" class="tiny-btn">그래픽 높음</button>
+        </div>
+      </div>
+
+      <div id="ghostNotice" class="ghost-notice hidden">유령이 되었어요. 벽을 통과해 다니며 미션을 계속할 수 있어요!</div>
+      <div id="ventBar" class="vent-bar hidden"></div>
+      <div id="hitFlash" class="hit-flash"></div>
     </div>
 
-    <div id="taskPanel">
-      <button id="taskToggle" class="task-toggle">미션 ▾</button>
-      <div id="taskListWrap">
-        <div id="roleBadge" class="role-badge"></div>
-        <ul id="taskList"></ul>
+    <!-- 조작 칸 -->
+    <div id="controlPanel">
+      <div id="ctlLeft" class="ctl-left" aria-label="이동 조작 칸">
+        <div id="joy" class="joy"><div id="joyKnob" class="joy-knob"></div></div>
+        <div id="dpad" class="dpad hidden">
+          <span data-d="up">▲</span><span data-d="left">◀</span><span data-d="right">▶</span><span data-d="down">▼</span>
+        </div>
+        <div class="ctl-hint">이 칸 어디든 눌러서 이동</div>
       </div>
-    </div>
-
-    <div id="miniWrap" class="mini-wrap">
-      <canvas id="mini" class="mini" aria-label="미니맵 (누르면 크게 보기)"></canvas>
-      <div class="mini-btns">
-        <button id="soundBtn" class="tiny-btn" aria-label="소리 켜기/끄기">🔊</button>
-        <button id="gfxBtn" class="tiny-btn">그래픽 높음</button>
+      <div id="ctlRight" class="ctl-right">
+        <div id="actions">
+          <button id="btnSab" class="act act-sab hidden">사보타주<span id="sabCd" class="cd"></span></button>
+          <button id="btnVent" class="act act-vent hidden">환풍구</button>
+          <button id="btnKill" class="act act-kill hidden">제거<span id="killCd" class="cd"></span></button>
+          <button id="btnRun" class="act act-run">달리기<span id="runCd" class="cd"></span></button>
+          <button id="btnReport" class="act act-report">신고</button>
+          <button id="btnUse" class="act act-use">사용</button>
+        </div>
       </div>
-    </div>
-
-    <div id="ghostNotice" class="ghost-notice hidden">유령이 되었어요. 미션은 계속할 수 있어요!</div>
-
-    <div id="joy" class="joy hidden"><div id="joyKnob" class="joy-knob"></div></div>
-
-    <div id="actions">
-      <div class="act-col">
-        <button id="btnSab" class="act act-sab hidden">사보타주<span id="sabCd" class="cd"></span></button>
-        <button id="btnVent" class="act act-vent hidden">환풍구</button>
-      </div>
-      <button id="btnKill" class="act act-kill hidden">제거<span id="killCd" class="cd"></span></button>
-      <button id="btnReport" class="act act-report">신고</button>
-      <button id="btnUse" class="act act-use">사용</button>
     </div>
 
     <!-- 선생님 관전 패널 -->
@@ -177,6 +195,28 @@
       <p class="hint">대원들의 시야가 아주 좁아져요. 전기실에서 고칠 때까지 계속돼요.</p>
       <div class="tg-title small">🔒 문 잠그기 (12초)</div>
       <div id="sabRooms" class="sab-rooms"></div>
+    </div>
+  </div>
+
+  <!-- 조작 설정 -->
+  <div id="ctlMenu" class="overlay dim hidden">
+    <div class="task-box">
+      <button id="ctlClose" class="task-close" aria-label="닫기">✕</button>
+      <div class="tg-title">조작 설정</div>
+      <div class="opt-group">
+        <div class="opt-label">조작 칸 위치</div>
+        <div class="seg" data-k="split"><button data-v="1">따로 칸 (추천)</button><button data-v="0">화면 위에 겹치기</button></div>
+      </div>
+      <div class="opt-group">
+        <div class="opt-label">이동 방법</div>
+        <div class="seg" data-k="mode"><button data-v="joy">조이스틱</button><button data-v="dpad">방향 버튼</button></div>
+      </div>
+      <div class="opt-group">
+        <div class="opt-label">버튼 크기</div>
+        <div class="seg" data-k="size"><button data-v="s">작게</button><button data-v="m">보통</button><button data-v="l">크게</button></div>
+      </div>
+      <p class="hint">조작이 멈추면 손가락을 모두 떼었다가 다시 누르세요. 그래도 안 되면 이 창을 한 번 열었다 닫으면 초기화돼요.</p>
+      <button id="ctlDone" class="btn btn-main" style="width:100%">확인</button>
     </div>
   </div>
 
@@ -225,6 +265,15 @@
       <button id="lobbyBtn" class="btn btn-main hidden">대기실로 돌아가기</button>
       <p id="endWait" class="wait-text">선생님이 다음 판을 준비하고 있어요.</p>
     </div>
+  </div>
+
+  <!-- 제거당했을 때 연출 -->
+  <div id="killScene" class="kill-scene hidden">
+    <div class="ks-slash"></div>
+    <div class="ks-shadow"></div>
+    <div class="ks-victim"><div class="ks-half l"></div><div class="ks-half r"></div></div>
+    <div class="ks-bolt">⚡</div>
+    <div class="ks-text">제거당했어요!</div>
   </div>
 
   <!-- 회의 시작 연출 -->

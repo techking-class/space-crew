@@ -50,7 +50,7 @@ const game = {
   sabReadyAt: 0,
   quiz: [],
   nextPid: 1,
-  settings: { impostors: 0, killCooldown: 25, discussTime: 30, voteTime: 45, tasksPerPlayer: 5, quizPerPlayer: 1 }
+  settings: { impostors: 0, killCooldown: 25, discussTime: 30, voteTime: 45, tasksPerPlayer: 5, quizPerPlayer: 1, level: 'normal' }
 };
 
 // ---------- 도우미 ----------
@@ -150,7 +150,7 @@ function sendGameStart(p, resume) {
   const mates = p.role === 'impostor'
     ? allPlayers().filter(o => o.role === 'impostor' && o !== p).map(o => o.pid)
     : [];
-  s.emit('gameStart', { role: p.role, mates, x: p.x, y: p.y, resume: !!resume, quiz: game.quiz });
+  s.emit('gameStart', { role: p.role, mates, x: p.x, y: p.y, resume: !!resume, quiz: game.quiz, level: game.settings.level });
 }
 
 function teleport(p, x, y) {
@@ -193,6 +193,9 @@ function startGame() {
     p.emergencyLeft = 1;
     p.killReadyAt = t + 10000;
     p.moving = false;
+    p.inVent = null;
+    p.sprintUntil = 0;
+    p.sprintReadyAt = 0;
     p.stats = newStats();
     p.tasks = shuffle(normal).slice(0, game.settings.tasksPerPlayer)
       .concat(shuffle(quizSt).slice(0, quizN))
@@ -264,7 +267,7 @@ function startMeeting(caller, reason, body) {
   };
   game.bodies = [];
   game.sab = null;
-  for (const p of game.players.values()) if (!p.alive) p.deadKnown = true;
+  for (const p of game.players.values()) { if (!p.alive) p.deadKnown = true; p.inVent = null; p.sprintUntil = 0; }
   gatherAtTable();
   broadcastRoster();
 }
@@ -460,6 +463,7 @@ io.on('connection', socket => {
     st.voteTime = pick(s.voteTime, [30, 45, 60], st.voteTime);
     st.tasksPerPlayer = pick(s.tasksPerPlayer, [3, 4, 5, 6, 7], st.tasksPerPlayer);
     st.quizPerPlayer = pick(s.quizPerPlayer, [0, 1, 2, 3], st.quizPerPlayer);
+    if (['easy', 'normal', 'hard'].includes(s.level)) st.level = s.level;
     broadcastRoster();
   });
 
@@ -520,16 +524,32 @@ io.on('connection', socket => {
     const t = now();
     const dt = Math.max(16, t - p.lastMove);
     p.lastMove = t;
-    const maxStep = (MAP.speed * dt / 1000) * 1.6 + 20;
-    const doors = doorsNow();
-    const blockedByDoor = doors && !MAP.isWalkable(x, y, doors) && MAP.isWalkable(p.x, p.y, doors);
-    if (Math.hypot(x - p.x, y - p.y) > maxStep || !MAP.isWalkable(x, y) || blockedByDoor) {
+    if (p.inVent) { socket.emit('teleport', { x: p.x, y: p.y }); return; }
+    const speed = MAP.speed * (t < p.sprintUntil + 400 ? MAP.sprintMul : 1) * (p.alive ? 1 : MAP.ghostMul);
+    const maxStep = (speed * dt / 1000) * 1.6 + 20;
+    let wallOk;
+    if (!p.alive) wallOk = x >= 0 && y >= 0 && x <= MAP.width && y <= MAP.height; // 유령은 벽을 통과
+    else {
+      const doors = doorsNow();
+      const blockedByDoor = doors && !MAP.isWalkable(x, y, doors) && MAP.isWalkable(p.x, p.y, doors);
+      wallOk = MAP.isWalkable(x, y) && !blockedByDoor;
+    }
+    if (Math.hypot(x - p.x, y - p.y) > maxStep || !wallOk) {
       socket.emit('teleport', { x: p.x, y: p.y });
       return;
     }
     p.x = x; p.y = y;
     p.f = d.f === -1 ? -1 : 1;
     p.moving = !!d.m;
+  });
+
+  socket.on('sprint', () => {
+    const p = playerOf(socket);
+    if (!p || game.phase !== 'playing' || p.inVent) return;
+    const t = now();
+    if (t < (p.sprintReadyAt || 0)) return;
+    p.sprintUntil = t + MAP.sprintMs;
+    p.sprintReadyAt = t + MAP.sprintCooldown;
   });
 
   socket.on('task', stationId => {
@@ -546,7 +566,7 @@ io.on('connection', socket => {
 
   socket.on('kill', targetPid => {
     const p = playerOf(socket);
-    if (!p || game.phase !== 'playing' || !p.alive || p.role !== 'impostor') return;
+    if (!p || game.phase !== 'playing' || !p.alive || p.role !== 'impostor' || p.inVent) return;
     const t = now();
     if (t < p.killReadyAt) return;
     const target = byPid(Number(targetPid));
@@ -555,6 +575,7 @@ io.on('connection', socket => {
 
     target.alive = false;
     target.moving = false;
+    target.inVent = null;
     game.bodies.push({ id: target.pid, x: target.x, y: target.y });
     teleport(p, target.x, target.y);
     p.killReadyAt = t + game.settings.killCooldown * 1000;
@@ -562,18 +583,38 @@ io.on('connection', socket => {
     const ts = socketOf(target);
     if (ts) ts.emit('youDied');
     socket.emit('didKill');
+    io.emit('killFx', { x: Math.round(target.x), y: Math.round(target.y) });
     broadcastRoster();
     checkWin();
   });
 
   socket.on('vent', () => {
     const p = playerOf(socket);
-    if (!p || game.phase !== 'playing' || !p.alive || p.role !== 'impostor') return;
+    if (!p || game.phase !== 'playing' || !p.alive || p.role !== 'impostor' || p.inVent) return;
     const here = MAP.vents.find(v => dist(p, v) <= MAP.useRange + 30);
     if (!here) return;
-    const group = MAP.vents.filter(v => v.g === here.g);
-    const next = group[(group.indexOf(here) + 1) % group.length];
-    teleport(p, next.x, next.y);
+    p.inVent = here.id;
+    p.moving = false;
+    p.sprintUntil = 0;
+    teleport(p, here.x, here.y);
+    io.emit('ventFx', { x: here.x, y: here.y });
+  });
+
+  socket.on('ventMove', id => {
+    const p = playerOf(socket);
+    if (!p || game.phase !== 'playing' || !p.alive || !p.inVent) return;
+    const cur = MAP.vents.find(v => v.id === p.inVent), to = MAP.vents.find(v => v.id === id);
+    if (!cur || !to || to.g !== cur.g || to.id === cur.id) return;
+    p.inVent = to.id;
+    teleport(p, to.x, to.y);
+  });
+
+  socket.on('ventExit', () => {
+    const p = playerOf(socket);
+    if (!p || game.phase !== 'playing' || !p.inVent) return;
+    const v = MAP.vents.find(x => x.id === p.inVent);
+    p.inVent = null;
+    if (v) io.emit('ventFx', { x: v.x, y: v.y });
   });
 
   socket.on('sabotage', d => {
@@ -601,7 +642,7 @@ io.on('connection', socket => {
 
   socket.on('report', bodyId => {
     const p = playerOf(socket);
-    if (!p || game.phase !== 'playing' || !p.alive) return;
+    if (!p || game.phase !== 'playing' || !p.alive || p.inVent) return;
     const body = game.bodies.find(b => b.id === Number(bodyId));
     if (!body || dist(p, body) > MAP.reportRange + 20) return;
     p.stats.reports++;
@@ -610,7 +651,7 @@ io.on('connection', socket => {
 
   socket.on('emergency', () => {
     const p = playerOf(socket);
-    if (!p || game.phase !== 'playing' || !p.alive || p.emergencyLeft <= 0) return;
+    if (!p || game.phase !== 'playing' || !p.alive || p.emergencyLeft <= 0 || p.inVent) return;
     if (dist(p, MAP.button) > MAP.useRange + 40) return;
     p.emergencyLeft--;
     startMeeting(p, 'emergency', null);
@@ -657,8 +698,11 @@ setInterval(() => {
   const list = allPlayers().filter(p => !p.kicked);
   const t = now();
   const living = [], ghosts = [];
+  const hidden = new Map(); // 환풍구 안에 있는 사람 (본인에게만 보임)
   for (const p of list) {
-    const row = [p.pid, Math.round(p.x), Math.round(p.y), p.f, p.moving ? 1 : 0, p.alive ? 0 : 1];
+    const sprinting = t < (p.sprintUntil || 0) ? 1 : 0;
+    const row = [p.pid, Math.round(p.x), Math.round(p.y), p.f, p.moving ? 1 : 0, p.alive ? 0 : 1, sprinting];
+    if (p.inVent) { hidden.set(p.pid, row); continue; }
     (p.alive ? living : ghosts).push(row);
   }
   const bodies = game.bodies.map(b => [b.id, Math.round(b.x), Math.round(b.y)]);
@@ -668,10 +712,15 @@ setInterval(() => {
   for (const p of list) {
     const s = socketOf(p);
     if (!s || !p.connected) continue;
+    let pl = p.alive ? living : everyone;
+    if (hidden.has(p.pid)) pl = pl.concat([hidden.get(p.pid)]);
     s.emit('s', Object.assign({}, base, {
-      pl: p.alive ? living : everyone,
+      pl,
       me: {
         alive: p.alive,
+        iv: p.inVent || null,
+        rs: Math.max(0, (p.sprintUntil || 0) - t),
+        rc: Math.max(0, Math.ceil(((p.sprintReadyAt || 0) - t) / 1000)),
         kc: Math.max(0, Math.ceil((p.killReadyAt - t) / 1000)),
         sc: p.role === 'impostor' ? Math.max(0, Math.ceil((game.sabReadyAt - t) / 1000)) : 0,
         em: p.emergencyLeft,
@@ -684,7 +733,7 @@ setInterval(() => {
   const ts = teacherSockets();
   if (ts.length) {
     const full = list.map(p => [p.pid, Math.round(p.x), Math.round(p.y), p.f, p.moving ? 1 : 0, p.alive ? 0 : 1,
-      p.role === 'impostor' ? 1 : 0, p.tasks.filter(x => x.done).length, p.tasks.length, p.connected ? 1 : 0]);
+      p.role === 'impostor' ? 1 : 0, p.tasks.filter(x => x.done).length, p.tasks.length, p.connected ? 1 : 0, p.inVent ? 1 : 0]);
     const payload = Object.assign({}, base, { pl: full, sc: Math.max(0, Math.ceil((game.sabReadyAt - t) / 1000)) });
     ts.forEach(s => s.emit('T', payload));
   }

@@ -39,7 +39,10 @@ window.SFX = (() => {
   const fx = {
     click() { tone(660, 0.06, 'square', 0.04); },
     task() { tone(880, 0.12, 'triangle', 0.12); tone(1320, 0.2, 'triangle', 0.12, 0.1); },
-    kill() { noise(0.35, 0.35, 0, 900); tone(180, 0.45, 'sawtooth', 0.14, 0, 55); },
+    kill() { noise(0.12, 0.5, 0, 4000); tone(1400, 0.08, 'square', 0.12, 0, 300); noise(0.5, 0.4, 0.08, 700); tone(160, 0.6, 'sawtooth', 0.18, 0.08, 40); tone(90, 0.7, 'square', 0.12, 0.12, 30); },
+    killed() { noise(0.12, 0.5, 0, 4000); tone(1600, 0.1, 'square', 0.14, 0, 200); noise(0.9, 0.35, 0.1, 600); tone(220, 1.0, 'sawtooth', 0.15, 0.1, 30); for (let i = 0; i < 5; i++) tone(300 + Math.random() * 900, 0.05, 'square', 0.06, 0.35 + i * 0.09); },
+    sprint() { noise(0.35, 0.18, 0, 2500); tone(300, 0.3, 'sine', 0.06, 0, 700); },
+    ventIn() { noise(0.3, 0.25, 0, 1500); tone(180, 0.25, 'square', 0.07, 0, 90); },
     siren() { for (let i = 0; i < 3; i++) { tone(600, 0.35, 'sawtooth', 0.09, i * 0.7, 1100); tone(1100, 0.35, 'sawtooth', 0.09, i * 0.7 + 0.35, 600); } },
     report() { tone(300, 0.15, 'square', 0.12); tone(300, 0.15, 'square', 0.12, 0.22); tone(200, 0.6, 'sawtooth', 0.12, 0.45, 120); },
     vote() { tone(520, 0.08, 'square', 0.07); tone(780, 0.1, 'square', 0.06, 0.08); },

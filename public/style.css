@@ -141,10 +141,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   background: rgba(154, 164, 199, .25); padding: 6px 14px; border-radius: 999px; font-size: 14px;
 }
 
-#actions {
-  position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom));
-  display: flex; gap: 10px; align-items: flex-end;
-}
+#actions { display: flex; gap: 10px; align-items: flex-end; }
 .act {
   width: 84px; height: 84px; border-radius: 50%; font-size: 20px; color: #fff;
   border: 3px solid rgba(255, 255, 255, .25); position: relative; transition: opacity .15s, transform .08s;
@@ -159,15 +156,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .act .cd:empty { display: none; }
 .act.cooling { font-size: 0; }
 
-.joy {
-  position: absolute; left: max(24px, env(safe-area-inset-left)); bottom: max(24px, env(safe-area-inset-bottom));
-  width: 140px; height: 140px; border-radius: 50%;
-  background: rgba(255, 255, 255, .08); border: 2px solid rgba(255, 255, 255, .2); touch-action: none;
-}
-.joy-knob {
-  position: absolute; left: 45px; top: 45px; width: 50px; height: 50px; border-radius: 50%;
-  background: rgba(255, 255, 255, .35);
-}
+
 
 /* ---------- 오버레이 ---------- */
 .overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 14px; z-index: 10; }
@@ -326,7 +315,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .tp-list li.dead .nm { text-decoration: line-through; opacity: .5; }
 .tp-list li .tk { color: var(--muted); font-size: 12px; }
 .tp-list li .kick { border: none; background: var(--steel); color: var(--text); border-radius: 6px; width: 24px; height: 24px; font-size: 12px; }
-body.teacher #taskPanel, body.teacher #actions, body.teacher #joy, body.teacher #ghostNotice { display: none !important; }
+body.teacher #taskPanel, body.teacher #controlPanel, body.teacher #ghostNotice { display: none !important; }
 body.teacher #hudTop { left: calc(50% - min(150px, 20vw)); }
 body.teacher #meeting .m-actions { display: none; }
 
@@ -437,3 +426,120 @@ body.teacher .mini-wrap { display: none; }
 .tv-addr { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
 .tv-addr b { color: var(--crew); font-size: 16px; word-break: break-all; user-select: text; }
 #hostPw { width: 100%; font-size: 22px; padding: 12px; border-radius: 10px; border: 2px solid var(--steel); background: var(--hull); color: var(--text); margin-bottom: 14px; letter-spacing: 6px; text-align: center; }
+
+/* ---------- 조작 칸 ---------- */
+#view { position: absolute; inset: 0; overflow: hidden; }
+#controlPanel { position: absolute; inset: 0; pointer-events: none; z-index: 4; }
+.ctl-left, .ctl-right { position: absolute; pointer-events: auto; touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.ctl-left { left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom)); width: 180px; height: 180px; }
+.ctl-right { right: max(14px, env(safe-area-inset-right)); bottom: max(14px, env(safe-area-inset-bottom)); }
+body:not(.touch):not(.split) .ctl-left { display: none; }
+.ctl-hint { display: none; }
+.joy {
+  position: absolute; left: 50%; top: 50%; width: 140px; height: 140px; margin: -70px 0 0 -70px; border-radius: 50%;
+  background: rgba(255, 255, 255, .08); border: 2px solid rgba(255, 255, 255, .25); pointer-events: none; transition: background .1s;
+}
+.joy.active { background: rgba(95, 227, 255, .14); border-color: rgba(95, 227, 255, .6); }
+.joy-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(255, 255, 255, .4); }
+.joy.active .joy-knob { background: var(--crew); }
+.dpad { position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; margin: -80px 0 0 -80px; pointer-events: none; }
+.dpad span {
+  position: absolute; width: 54px; height: 54px; display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, .12); border: 2px solid rgba(255, 255, 255, .28); border-radius: 12px; font-size: 22px; color: #fff;
+}
+.dpad span.on { background: var(--crew); color: #10142a; border-color: var(--crew); }
+.dpad [data-d="up"] { left: 53px; top: 0; } .dpad [data-d="down"] { left: 53px; bottom: 0; }
+.dpad [data-d="left"] { left: 0; top: 53px; } .dpad [data-d="right"] { right: 0; top: 53px; }
+.act { touch-action: none; -webkit-touch-callout: none; }
+
+/* 따로 칸: 세로 화면은 아래쪽, 가로 화면은 양옆 */
+body.split .ctl-hint { display: block; position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font-size: 13px; color: var(--muted); pointer-events: none; }
+body.split .ctl-left, body.split .ctl-right { background: linear-gradient(180deg, #1c2343, #12172d); }
+body.split .ctl-right { display: flex; align-items: center; justify-content: center; }
+body.split #actions { flex-wrap: wrap; justify-content: center; align-items: center; padding: 8px; }
+@media (orientation: portrait) {
+  body.split { --panel-h: clamp(190px, 34vh, 300px); }
+  body.split #view { bottom: var(--panel-h); }
+  body.split .ctl-left { left: 0; bottom: 0; width: 50%; height: var(--panel-h); border-top: 3px solid var(--steel); border-right: 2px solid var(--steel); padding-bottom: env(safe-area-inset-bottom); }
+  body.split .ctl-right { right: 0; bottom: 0; width: 50%; height: var(--panel-h); border-top: 3px solid var(--steel); padding-bottom: env(safe-area-inset-bottom); }
+}
+@media (orientation: landscape) {
+  body.split { --side-w: clamp(170px, 24vw, 260px); }
+  body.split #view { left: var(--side-w); right: var(--side-w); }
+  body.split .ctl-left { left: 0; top: 0; bottom: 0; width: var(--side-w); height: auto; border-right: 3px solid var(--steel); padding-left: env(safe-area-inset-left); }
+  body.split .ctl-right { right: 0; top: 0; bottom: 0; width: var(--side-w); border-left: 3px solid var(--steel); padding-right: env(safe-area-inset-right); }
+}
+
+/* 버튼 크기 */
+body.btn-s .act { width: 64px; height: 64px; font-size: 15px; } body.btn-s .act-use { width: 74px; height: 74px; }
+body.btn-l .act { width: 96px; height: 96px; font-size: 21px; } body.btn-l .act-use { width: 110px; height: 110px; }
+body.split.btn-m .act { width: 78px; height: 78px; font-size: 17px; } body.split.btn-m .act-use { width: 90px; height: 90px; }
+.act-sab { font-size: 14px; }
+
+/* 손가락을 가리지 않도록 알림은 터치를 통과시킴 */
+.toast, .flash, .splash, #hudTop, .ghost-notice, .sab-banner { pointer-events: none; }
+
+/* 조작 설정 창 */
+.opt-group { text-align: left; margin-bottom: 14px; }
+.opt-label { font-family: var(--display); color: var(--crew); margin-bottom: 6px; }
+.seg { display: flex; gap: 6px; }
+.seg button { flex: 1; background: var(--hull); color: var(--text); border: 2px solid var(--steel); border-radius: 10px; padding: 10px 4px; font-size: 15px; }
+.seg button.on { border-color: var(--signal); color: var(--signal); }
+body.teacher #view { inset: 0 !important; }
+
+/* 좁은 게임 화면(휴대폰)에서는 진행도 막대를 아래로 */
+#view { container-type: size; }
+.progress-wrap { white-space: nowrap; }
+@container (max-width: 640px) {
+  #hudTop { top: auto; bottom: 8px; }
+  .progress-wrap { padding: 4px 10px; font-size: 14px; }
+  .progress { width: 40cqw; }
+  .sab-banner { position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 14px; }
+  .mini { width: 120px; }
+  .tiny-btn { font-size: 12px; padding: 3px 6px; }
+}
+
+/* ---------- 달리기·환풍구·킬 연출 ---------- */
+.act-run { background: #1f9e6a; font-size: 16px; }
+.act-run.running { background: #3ee07a; color: #10142a; box-shadow: 0 0 18px #3ee07a; }
+.vent-bar {
+  position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 5;
+  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 96%;
+  background: rgba(20, 10, 18, .85); border: 2px solid #ff6b78; border-radius: 14px; padding: 10px;
+}
+.vent-bar .vb-title { width: 100%; text-align: center; font-family: var(--display); color: #ff6b78; }
+.vent-bar button { background: #4b2a3a; color: #fff; border: 2px solid #ff6b78; border-radius: 10px; padding: 10px 14px; font-size: 16px; touch-action: none; }
+.vent-bar button.exit { background: #ff4b5c; }
+.hit-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 6;
+  background: radial-gradient(circle, rgba(255,40,60,0) 30%, rgba(255,20,40,.75) 100%); }
+.hit-flash.go { animation: hit .55s ease-out; }
+@keyframes hit { 0% { opacity: 1; } 100% { opacity: 0; } }
+
+.kill-scene { position: fixed; inset: 0; z-index: 27; overflow: hidden; background: #0a0004; }
+.kill-scene.go { animation: ksbg 2.4s ease-out forwards; }
+@keyframes ksbg { 0% { background: #fff; } 6% { background: #b0001a; } 30% { background: #3a0008; } 100% { background: #0a0004; } }
+.ks-shadow { position: absolute; top: 34%; left: -30%; width: 150px; height: 150px; border-radius: 50%;
+  background: radial-gradient(circle at 70% 40%, #ff2a3d 0 9px, transparent 10px), radial-gradient(circle at 46% 40%, #ff2a3d 0 9px, transparent 10px), #000;
+  box-shadow: 0 0 40px #ff2a3d; }
+.kill-scene.go .ks-shadow { animation: lunge .5s cubic-bezier(.2,1.6,.4,1) forwards; }
+@keyframes lunge { to { left: 18%; } }
+.ks-victim { position: absolute; top: 34%; left: 55%; width: 150px; height: 150px; }
+.ks-half { position: absolute; top: 0; width: 75px; height: 150px; overflow: hidden; }
+.ks-half::before { content: ''; position: absolute; top: 0; width: 150px; height: 150px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff8, transparent 40%), var(--c, #2f6be6); border: 6px solid rgba(0,0,0,.45); box-sizing: border-box; }
+.ks-half.l { left: 0; } .ks-half.l::before { left: 0; }
+.ks-half.r { left: 75px; } .ks-half.r::before { left: -75px; }
+.kill-scene.go .ks-half.l { animation: splitL 1.6s .45s cubic-bezier(.3,.6,.4,1) forwards; }
+.kill-scene.go .ks-half.r { animation: splitR 1.6s .45s cubic-bezier(.3,.6,.4,1) forwards; }
+@keyframes splitL { 0% { transform: translate(0,0) rotate(0); } 15% { transform: translate(-8px,0) rotate(-4deg); } 100% { transform: translate(-160px,120px) rotate(-70deg); opacity: .5; } }
+@keyframes splitR { 0% { transform: translate(0,0) rotate(0); } 15% { transform: translate(8px,0) rotate(4deg); } 100% { transform: translate(180px,90px) rotate(80deg); opacity: .5; } }
+.ks-slash { position: absolute; top: 48%; left: -10%; width: 120%; height: 14px; background: linear-gradient(90deg, transparent, #fff, #ff2a3d, transparent); transform: rotate(-18deg) scaleX(0); transform-origin: left; box-shadow: 0 0 30px #ff2a3d; }
+.kill-scene.go .ks-slash { animation: slash .35s .4s ease-out forwards; }
+@keyframes slash { 0% { transform: rotate(-18deg) scaleX(0); opacity: 1; } 60% { transform: rotate(-18deg) scaleX(1); opacity: 1; } 100% { transform: rotate(-18deg) scaleX(1); opacity: 0; } }
+.ks-bolt { position: absolute; top: 28%; left: 58%; font-size: 120px; opacity: 0; filter: drop-shadow(0 0 20px #ffe66b); }
+.kill-scene.go .ks-bolt { animation: bolt .9s .45s ease-out forwards; }
+@keyframes bolt { 0% { opacity: 0; transform: scale(.3); } 20% { opacity: 1; transform: scale(1.3); } 100% { opacity: 0; transform: scale(2); } }
+.ks-text { position: absolute; left: 0; right: 0; top: 66%; text-align: center; font-family: var(--display); font-size: clamp(36px, 8vw, 72px); color: #fff; text-shadow: 0 0 20px #ff2a3d; opacity: 0; }
+.kill-scene.go .ks-text { animation: kstext 2.4s .7s ease-out forwards; }
+@keyframes kstext { 0% { opacity: 0; transform: translateY(20px); } 20% { opacity: 1; transform: none; } 100% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .kill-scene.go *, .kill-scene.go { animation-duration: .01s !important; } }
+body:not(.split) .vent-bar { bottom: 130px; }
