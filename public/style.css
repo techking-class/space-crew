@@ -543,3 +543,32 @@ body.teacher #view { inset: 0 !important; }
 @keyframes kstext { 0% { opacity: 0; transform: translateY(20px); } 20% { opacity: 1; transform: none; } 100% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .kill-scene.go *, .kill-scene.go { animation-duration: .01s !important; } }
 body:not(.split) .vent-bar { bottom: 130px; }
+
+/* ---------- 재입장 ---------- */
+.pin-row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+#pinInput { flex: 1; font-size: 26px; letter-spacing: 12px; text-align: center; padding: 10px; border-radius: 10px; border: 2px solid var(--steel); background: var(--hull); color: var(--text); font-family: var(--body); }
+#pinShow { font-size: 18px; padding: 8px 10px; }
+.pin-hint { font-size: 13px; color: var(--muted); margin: 0 0 14px; line-height: 1.5; }
+.rejoin-note { background: rgba(255, 207, 61, .12); border: 2px solid var(--signal); border-radius: 10px; padding: 10px 12px; font-size: 14px; line-height: 1.5; margin-bottom: 14px; }
+.rejoin-note b { color: var(--signal); }
+.pinb { margin-left: auto; border: none; background: var(--steel); color: var(--text); border-radius: 6px; height: 26px; padding: 0 6px; font-size: 13px; flex: none; }
+.player-list li .pinb + .kick { margin-left: 4px; }
+.tp-list li .pinb { margin-left: 0; height: 24px; }
+
+/* ---------- 특수 역할 ---------- */
+.role-set { background: var(--hull); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; display: grid; gap: 6px; font-size: 15px; }
+.role-set-title { font-family: var(--display); color: var(--crew); }
+.role-set small { color: var(--muted); font-size: 12px; }
+.role-set label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.role-set input { width: 20px; height: 20px; accent-color: var(--signal); }
+.act-arrest { background: #2f5fd0; }
+.act-shield { background: #12a6a0; }
+.act-shift { background: #9b3cc9; }
+.act-shift.shifting { box-shadow: 0 0 18px #c77dff; background: #c77dff; color: #1b0f24; }
+.shift-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; max-height: 50vh; overflow-y: auto; }
+.shift-list button { display: flex; align-items: center; gap: 8px; background: var(--hull); color: var(--text); border: 2px solid var(--steel); border-radius: 10px; padding: 8px; font-family: var(--body); font-size: 15px; }
+.shift-list .mini-bot { margin-top: 6px; }
+.role-badge .sp { display: block; font-size: 15px; color: var(--signal); margin-top: 2px; }
+.reveal-special { margin-top: 16px; font-family: var(--display); font-size: clamp(26px, 5vw, 40px); color: var(--signal); }
+.reveal-special small { display: block; font-family: var(--body); font-size: 17px; color: var(--text); margin-top: 6px; }
+.tp-list li .sp { font-size: 13px; }

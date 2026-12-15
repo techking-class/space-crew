@@ -57,17 +57,38 @@
     $('joinSub').textContent = '관리자(선생님) 페이지예요. 비밀번호를 입력하세요.';
     document.title = '스페이스 크루 · 관리자';
   }
+  // 이름과 비밀번호는 이 기기에 기억해 두어, 튕겼을 때 바로 다시 들어올 수 있게 함
   $('nameInput').value = localStorage.getItem('sc_name') || '';
+  $('pinInput').value = localStorage.getItem('sc_pin') || '';
+  $('pinInput').addEventListener('input', () => { $('pinInput').value = $('pinInput').value.replace(/\D/g, '').slice(0, 4); });
+  $('pinShow').onclick = () => { const i = $('pinInput'); i.type = i.type === 'password' ? 'text' : 'password'; };
   function doJoin() {
     const name = $('nameInput').value.trim();
+    const pin = $('pinInput').value.trim();
     if (!name) { $('joinError').textContent = '이름을 입력해 주세요.'; return; }
+    if (!/^\d{4}$/.test(pin)) { $('joinError').textContent = '비밀번호 숫자 4자리를 입력해 주세요.'; $('pinInput').focus(); return; }
     localStorage.setItem('sc_name', name);
-    S.name = name;
+    localStorage.setItem('sc_pin', pin);
+    S.name = name; S.pin = pin;
     $('joinError').textContent = '';
-    socket.emit('join', { token, name });
+    socket.emit('join', { token, name, pin });
   }
   $('joinBtn').onclick = doJoin;
-  $('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
+  $('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('pinInput').focus(); });
+  $('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
+  // 게임이 진행 중이면 입장 화면을 '다시 들어가기'로 안내
+  socket.on('phase', ph => {
+    const playing = ph !== 'lobby';
+    $('rejoinNote').classList.toggle('hidden', !playing);
+    $('joinBtn').textContent = playing ? '다시 들어가기' : '탑승하기';
+  });
+  socket.on('replaced', () => {
+    S.joined = false;
+    $('netStatus').classList.add('hidden');
+    ['meeting', 'endScreen', 'roleReveal', 'taskModal', 'sabMenu'].forEach(id => $(id).classList.add('hidden'));
+    $('joinError').textContent = '다른 기기(또는 다른 탭)에서 같은 이름으로 들어와서 이 화면은 연결이 끊겼어요.';
+    show('joinScreen');
+  });
   function hostJoin() {
     const pw = $('hostPw').value.trim();
     if (!pw) { $('joinError').textContent = '비밀번호를 입력해 주세요.'; return; }
@@ -81,7 +102,7 @@
 
   socket.on('connect', () => {
     $('netStatus').classList.add('hidden');
-    if (S.joined) socket.emit('join', S.teacher ? { token, teacherKey } : { token, name: S.name });
+    if (S.joined) socket.emit('join', S.teacher ? { token, teacherKey } : { token, name: S.name, pin: S.pin, auto: true });
     else if (IS_HOST_PAGE && teacherKey) socket.emit('join', { token, teacherKey }); // 새로고침하면 자동 입장
   });
   socket.on('disconnect', () => { if (S.joined) $('netStatus').classList.remove('hidden'); });
@@ -155,7 +176,7 @@
       <li class="${p.pid === S.myPid ? 'me' : ''}">
         <span class="mini-bot" style="--c:${p.color}"></span>
         <span>${esc(p.name)}</span>
-        ${T ? `<button class="kick" data-pid="${p.pid}" aria-label="내보내기">✕</button>` : ''}
+        ${T ? `<button class="pinb" data-pid="${p.pid}" aria-label="비밀번호 보기">🔑</button><button class="kick" data-pid="${p.pid}" aria-label="내보내기">✕</button>` : ''}
       </li>`).join('') || '<li>아직 탑승한 대원이 없어요</li>';
 
     $('colorWrap').classList.toggle('hidden', T);
@@ -177,6 +198,9 @@
       $('setTasks').value = S.settings.tasksPerPlayer;
       $('setQuizN').value = S.settings.quizPerPlayer;
       $('setLevel').value = S.settings.level || 'normal';
+      const R = S.settings.roles || {};
+      $('rlSheriff').checked = !!R.sheriff; $('rlDoctor').checked = !!R.doctor;
+      $('rlEngineer').checked = !!R.engineer; $('rlShifter').checked = !!R.shifter;
       $('quizCount').textContent = S.quizCount;
       const n = S.rosterList.length;
       $('startBtn').disabled = n < 3;
@@ -208,19 +232,27 @@
   function kick(pid) {
     if (confirm(`${nameOf(pid)}님을 게임에서 내보낼까요?`)) socket.emit('kick', pid);
   }
+  // 선생님: 학생이 비밀번호를 잊었을 때 확인
+  function showPin(pid) {
+    const p = S.roster[pid];
+    if (p) toast(`${p.name} 비밀번호: ${p.pin || '없음'}`);
+  }
   $('playerList').addEventListener('click', e => {
     const b = e.target.closest('.kick');
     if (b) kick(+b.dataset.pid);
+    const k = e.target.closest('.pinb');
+    if (k) showPin(+k.dataset.pid);
   });
   $('colorPicker').addEventListener('click', e => {
     const b = e.target.closest('button');
     if (b) socket.emit('setColor', b.dataset.c);
   });
-  ['setImp', 'setKill', 'setDiscuss', 'setVote', 'setTasks', 'setQuizN', 'setLevel'].forEach(id => {
+  ['setImp', 'setKill', 'setDiscuss', 'setVote', 'setTasks', 'setQuizN', 'setLevel', 'rlSheriff', 'rlDoctor', 'rlEngineer', 'rlShifter'].forEach(id => {
     $(id).addEventListener('change', () => socket.emit('settings', {
       impostors: $('setImp').value, killCooldown: $('setKill').value,
       discussTime: $('setDiscuss').value, voteTime: $('setVote').value,
-      tasksPerPlayer: $('setTasks').value, quizPerPlayer: $('setQuizN').value, level: $('setLevel').value
+      tasksPerPlayer: $('setTasks').value, quizPerPlayer: $('setQuizN').value, level: $('setLevel').value,
+      roles: { sheriff: $('rlSheriff').checked, doctor: $('rlDoctor').checked, engineer: $('rlEngineer').checked, shifter: $('rlShifter').checked }
     }));
   });
   $('quizSave').onclick = () => {
@@ -233,6 +265,8 @@
   $('tpList').addEventListener('click', e => {
     const b = e.target.closest('.kick');
     if (b) kick(+b.dataset.pid);
+    const k = e.target.closest('.pinb');
+    if (k) showPin(+k.dataset.pid);
   });
 
   // ---------- 게임 시작 ----------
@@ -253,25 +287,61 @@
       const w = $('view').clientWidth, closed = $('taskListWrap').classList.contains('closed');
       if ((w < 700) !== closed) $('taskToggle').click();
     });
-    $('roleBadge').textContent = d.role === 'impostor' ? '나는 배신자' : '나는 대원';
+    S.special = d.special || null;
+    $('roleBadge').innerHTML = (d.role === 'impostor' ? '나는 배신자' : '나는 대원') +
+      (S.special ? `<span class="sp">${SPECIALS[S.special].icon} ${SPECIALS[S.special].name}</span>` : '');
     $('roleBadge').className = 'role-badge ' + d.role;
     if (!d.resume) showRole();
   });
 
   function showRole() {
     const imp = S.role === 'impostor';
+    const sp = S.special ? SPECIALS[S.special] : null;
     $('revealTitle').textContent = imp ? '배신자' : '대원';
     $('revealTitle').className = 'reveal-title ' + (imp ? 'impostor' : 'crew');
     const mates = S.mates.map(nameOf).map(esc).join(', ');
     $('revealSub').innerHTML = imp
       ? `들키지 않게 대원들을 제거하세요.${mates ? `<br>함께하는 배신자: ${mates}` : ''}<br><small>환풍구와 사보타주를 활용해 보세요</small>`
       : '미션을 모두 끝내고, 숨어 있는 배신자를 찾아내세요.';
+    if (sp) $('revealSub').insertAdjacentHTML('afterend', `<div class="reveal-special" id="revealSp">${sp.icon} 특수 역할: ${sp.name}<small>${sp.desc}</small></div>`);
     $('roleReveal').classList.remove('hidden');
     SFX.reveal();
-    setTimeout(() => $('roleReveal').classList.add('hidden'), 3500);
+    setTimeout(() => { $('roleReveal').classList.add('hidden'); const r = $('revealSp'); if (r) r.remove(); }, sp ? 5500 : 3500);
   }
 
   socket.on('teleport', d => { S.x = d.x; S.y = d.y; });
+
+  // ---------- 특수 역할 ----------
+  const SPECIALS = {
+    sheriff:  { icon: '🚓', name: '보안관', desc: '한 판에 딱 1번 "체포"할 수 있어요. 배신자를 잡으면 배신자가 탈락하지만, 잘못 잡으면 내가 탈락해요! (Q)' },
+    doctor:   { icon: '🛡️', name: '의사', desc: '회의 사이마다 1명에게 보호막을 씌울 수 있어요. 보호막은 공격을 한 번 막아 줘요. (G)' },
+    engineer: { icon: '🔧', name: '엔지니어', desc: '대원이지만 환풍구를 타고 이동할 수 있어요. (V)' },
+    shifter:  { icon: '🎭', name: '변장자', desc: '15초 동안 다른 대원의 모습과 이름으로 변신할 수 있어요. (C, 대기시간 30초)' }
+  };
+  const lookOf = (pid, look) => look || pid; // 변신 중이면 변신한 대원의 모습
+  socket.on('shieldFx', d => {
+    if (S.me && S.me.alive && d2(S.x, S.y, d.x, d.y) > 450) return;
+    GFX.burst(d.x, d.y, '#5fe3ff', 26, 220, .7, 4); GFX.burst(d.x, d.y, '#ffffff', 10, 160, .4, 3);
+    SFX.lightsOn();
+  });
+  socket.on('arrestFx', d => {
+    if (!S.teacher && S.me && S.me.alive && (d2(S.x, S.y, d.x, d.y) > 450 || !MAP.lineOfSight(S.x, S.y, d.x, d.y, doorsNow()))) return;
+    GFX.burst(d.x, d.y, '#3d8bff', 20, 240, .7, 4); GFX.burst(d.x, d.y, '#ff4b5c', 14, 200, .6, 4); GFX.burst(d.x, d.y, '#ffe66b', 10, 260, .4, 3);
+    SFX.siren();
+  });
+  socket.on('shiftFx', d => {
+    if (!S.teacher && S.me && S.me.alive && (d2(S.x, S.y, d.x, d.y) > 450 || !MAP.lineOfSight(S.x, S.y, d.x, d.y, doorsNow()))) return;
+    GFX.burst(d.x, d.y, '#c77dff', 24, 160, .7, 5); GFX.burst(d.x, d.y, 'rgba(255,255,255,.7)', 12, 90, .9, 7);
+  });
+  socket.on('blocked', () => { shake = Math.max(shake, .6); SFX.wrong(); });
+  socket.on('arrested', () => {
+    SFX.killed(); showKillScene('보안관에게 체포됐어요!'); shake = 1; closeTask();
+    ['sabMenu', 'shiftMenu'].forEach(id => $(id).classList.add('hidden'));
+  });
+  socket.on('arrestFail', name => {
+    SFX.killed(); showKillScene('잘못 체포해서 탈락!'); shake = 1; closeTask();
+    setTimeout(() => toast(`${name}님은 배신자가 아니었어요. 유령이 되어 미션을 계속하세요.`), 2600);
+  });
   // 화면 흔들림 + 붉은 번쩍임
   let shake = 0;
   function hitFlash() { const h = $('hitFlash'); h.classList.remove('go'); void h.offsetWidth; h.classList.add('go'); }
@@ -297,8 +367,9 @@
     GFX.burst(d.x, d.y, 'rgba(160,170,200,.7)', 16, 150, .6, 5);
     if (d2(S.x, S.y, d.x, d.y) < 600) SFX.ventIn();
   });
-  function showKillScene() {
+  function showKillScene(text) {
     const sc = $('killScene');
+    $('ksText').textContent = text || '제거당했어요!';
     sc.querySelectorAll('.ks-half').forEach(h => h.style.setProperty('--c', colorOf(S.myPid)));
     sc.classList.remove('go', 'hidden'); void sc.offsetWidth; sc.classList.add('go');
     setTimeout(() => sc.classList.add('hidden'), 2600);
@@ -410,7 +481,9 @@
     if (S.teacher || S.phase !== 'playing' || S.task || !$('sabMenu').classList.contains('hidden')) return;
     if (e.code === 'KeyE' || e.code === 'Space') { e.preventDefault(); doUse(); }
     if (e.code === 'KeyR') doReport();
-    if (e.code === 'KeyQ') doKill();
+    if (e.code === 'KeyQ') { if (S.special === 'sheriff') doArrest(); else doKill(); }
+    if (e.code === 'KeyG') doShield();
+    if (e.code === 'KeyC') openShiftMenu();
     if (e.code === 'KeyV') doVent();
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') doRun();
     if (e.code === 'KeyF') openSabMenu();
@@ -503,6 +576,9 @@
   bindAct($('btnKill'), doKill);
   bindAct($('btnVent'), doVent);
   bindAct($('btnRun'), doRun);
+  bindAct($('btnArrest'), doArrest);
+  bindAct($('btnShield'), doShield);
+  bindAct($('btnShift'), openShiftMenu);
   bindAct($('btnSab'), openSabMenu);
 
   $('ctlBtn').onclick = () => { resetInput(); $('ctlMenu').classList.remove('hidden'); };
@@ -553,6 +629,16 @@
         }
         res.vent = MAP.vents.find(v => d2(S.x, S.y, v.x, v.y) <= MAP.useRange) || null;
       }
+      if (S.special === 'engineer') res.vent = MAP.vents.find(v => d2(S.x, S.y, v.x, v.y) <= MAP.useRange) || null;
+      if (S.special === 'sheriff' || S.special === 'doctor') {
+        let best = S.special === 'sheriff' ? 100 : 130;
+        res.near = null;
+        for (const [pid, o] of S.others) {
+          if (o.g) continue;
+          const dd = d2(S.x, S.y, o.x, o.y);
+          if (dd <= best) { best = dd; res.near = pid; }
+        }
+      }
     }
     return res;
   }
@@ -563,6 +649,43 @@
     else if (n.station) openPanel(n.station.type, n.station);
     else if (n.button) socket.emit('emergency');
   }
+  function setText(el, v) { if (el && el.textContent !== v) el.textContent = v; }
+  function doArrest() {
+    if (S.special !== 'sheriff' || !S.me || !S.me.alive || S.me.au) return;
+    const n = nearby();
+    if (!n.near) return;
+    const o = S.others.get(n.near);
+    const shown = nameOf(lookOf(n.near, o && o.row ? o.row[7] : 0));
+    if (!confirmBox(`${shown}님을 체포할까요? 배신자가 아니면 내가 탈락해요!`)) return;
+    socket.emit('arrest', n.near);
+  }
+  // 게임 화면 안에서 쓰는 확인창 (브라우저 확인창은 터치에서 멈출 수 있어 쓰지 않음)
+  let confirmPending = null;
+  function confirmBox(text) {
+    if (confirmPending && confirmPending.text === text && performance.now() - confirmPending.t < 3000) { confirmPending = null; return true; }
+    confirmPending = { text, t: performance.now() };
+    toast(text + ' (한 번 더 누르면 체포)');
+    return false;
+  }
+  function doShield() {
+    if (S.special !== 'doctor' || !S.me || !S.me.alive || S.me.su) return;
+    const n = nearby();
+    if (n.near) socket.emit('shield', n.near);
+  }
+  function openShiftMenu() {
+    if (S.special !== 'shifter' || !S.me || !S.me.alive || S.me.fx > 0 || S.me.iv || S.phase !== 'playing') return;
+    resetInput();
+    $('shiftList').innerHTML = S.rosterList.filter(p => p.pid !== S.myPid && !p.dead)
+      .map(p => `<button data-pid="${p.pid}"><span class="mini-bot" style="--c:${p.color}"></span>${esc(p.name)}</button>`).join('');
+    $('shiftMenu').classList.remove('hidden');
+  }
+  $('shiftClose').onclick = () => $('shiftMenu').classList.add('hidden');
+  $('shiftList').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    socket.emit('shift', +b.dataset.pid);
+    $('shiftMenu').classList.add('hidden');
+  });
+
   function doReport() { const n = nearby(); if (n.body !== null) socket.emit('report', n.body); }
   function doKill() {
     const n = nearby();
@@ -655,7 +778,27 @@
     $('btnReport').disabled = n.body === null;
     $('btnReport').classList.toggle('hidden', !me.alive);
     const imp = S.role === 'impostor' && me.alive;
-    ['btnKill', 'btnSab', 'btnVent'].forEach(id => $(id).classList.toggle('hidden', !imp));
+    ['btnKill', 'btnSab'].forEach(id => $(id).classList.toggle('hidden', !imp));
+    const canVent = me.alive && (S.role === 'impostor' || S.special === 'engineer');
+    $('btnVent').classList.toggle('hidden', !canVent);
+    if (canVent) {
+      $('btnVent').disabled = !n.vent && !me.iv;
+      setText($('btnVent'), me.iv ? '나가기' : '환풍구');
+    }
+    const sp = me.alive ? S.special : null;
+    $('btnArrest').classList.toggle('hidden', sp !== 'sheriff');
+    if (sp === 'sheriff') { $('btnArrest').disabled = !!me.au || !n.near; setText($('arrestLbl'), me.au ? '사용함' : '체포'); }
+    $('btnShield').classList.toggle('hidden', sp !== 'doctor');
+    if (sp === 'doctor') { $('btnShield').disabled = !!me.su || !n.near; setText($('shieldLbl'), me.su ? '사용함' : '보호'); }
+    $('btnShift').classList.toggle('hidden', sp !== 'shifter');
+    if (sp === 'shifter') {
+      const on = !!me.fa;
+      $('btnShift').classList.toggle('shifting', on);
+      setText($('shiftLbl'), on ? '변신 중' : '변신');
+      setText($('shiftCd'), !on && me.fx > 0 ? String(me.fx) : '');
+      $('btnShift').classList.toggle('cooling', !on && me.fx > 0);
+      $('btnShift').disabled = on || me.fx > 0 || !!me.iv;
+    }
     if (imp) {
       $('killCd').textContent = me.kc > 0 ? me.kc : '';
       $('btnKill').classList.toggle('cooling', me.kc > 0);
@@ -688,15 +831,16 @@
     $('tpSummary').innerHTML =
       `상태 <b>${phaseText}</b> · 미션 <b>${Math.round(S.tp * 100)}%</b><br>` +
       `생존 대원 <b>${alive.length - impAlive}</b>명 · 생존 배신자 <b>${impAlive}</b>명<br>사보타주 <b>${sabText}</b>`;
-    const sig = JSON.stringify(rows.map(r => [r[0], r[5], r[6], r[7], r[8], r[9]]));
+    const sig = JSON.stringify(rows.map(r => [r[0], r[5], r[6], r[7], r[8], r[9], r[11], r[13]]));
     if (sig === S.tpSig) return;
     S.tpSig = sig;
     const sorted = rows.slice().sort((a, b) => (b[6] - a[6]) || (a[5] - b[5]) || nameOf(a[0]).localeCompare(nameOf(b[0])));
     $('tpList').innerHTML = sorted.map(r => `
       <li class="${r[6] ? 'imp' : ''} ${r[5] ? 'dead' : ''}">
         <span class="mini-bot" style="--c:${colorOf(r[0])}"></span>
-        <span class="nm">${r[6] ? '🗡️ ' : ''}${esc(nameOf(r[0]))}${r[9] ? '' : ' 📴'}</span>
+        <span class="nm">${r[6] ? '🗡️ ' : ''}${esc(nameOf(r[0]))}${r[11] ? ` <span class="sp">${SPECIALS[r[11]].icon}</span>` : ''}${r[13] ? ' 🛡️' : ''}${r[9] ? '' : ' 📴'}</span>
         <span class="tk">${r[6] ? '' : `${r[7]}/${r[8]}`}</span>
+        <button class="pinb" data-pid="${r[0]}" aria-label="비밀번호 보기">🔑</button>
         <button class="kick" data-pid="${r[0]}" aria-label="내보내기">✕</button>
       </li>`).join('');
   }
@@ -891,22 +1035,36 @@
     const list = [];
     for (const [pid, o] of S.others) if (canSee(o.x, o.y)) list.push({ pid, ...o });
     const inVent = !T && me && me.iv;
-    if (!T && !inVent) list.push({ pid: S.myPid, x: S.x, y: S.y, f: S.f, m: S.moving ? 1 : 0, g: alive ? 0 : 1, run: performance.now() < (S.runUntil || 0) });
+    if (!T && !inVent) list.push({ pid: S.myPid, x: S.x, y: S.y, f: S.f, m: S.moving ? 1 : 0, g: alive ? 0 : 1, run: performance.now() < (S.runUntil || 0), look: me && me.fa });
     list.sort((a, b) => a.y - b.y);
     for (const p of list) {
       const running = p.run || (!T && p.row && p.row[6]);
       if (Q.hq && p.m && !p.g && Math.random() < dt * (running ? 14 : 6)) GFX.burst(p.x, p.y + 18, 'rgba(200,210,255,.45)', 1, running ? 50 : 25, .5, running ? 4 : 3);
       const isImp = T ? (p.row && p.row[6]) : (S.role === 'impostor' && (S.mates.includes(p.pid) || p.pid === S.myPid));
       if (T && p.row && p.row[10]) { ctx.globalAlpha = .45; } // 관리자 화면: 환풍구 안
+      // 변장자가 변신 중이면 다른 사람에게는 변신한 대원으로 보임 (관리자는 진짜 모습)
+      const look = T ? 0 : (p.look || (p.row && p.row[7]) || 0);
+      const lp = lookOf(p.pid, look);
+      // 보호막: 의사는 자기가 지킨 대원, 보호받는 대원은 자기 자신에게 보임
+      const shielded = !p.g && ((T && p.row && p.row[13]) || (!T && me && ((me.sb && me.sb === p.pid) || (me.sh && p.pid === S.myPid))));
+      if (shielded) {
+        ctx.save(); ctx.strokeStyle = 'rgba(95,227,255,.85)'; ctx.lineWidth = 3;
+        if (Q.hq) { ctx.shadowColor = '#5fe3ff'; ctx.shadowBlur = 14; }
+        ctx.beginPath(); ctx.arc(p.x, p.y, (T ? 1.7 : 1) * (30 + Math.sin(t / 250) * 2), 0, 7); ctx.stroke(); ctx.restore();
+      }
       if (p.g) GFX.drawGhost(ctx, p.x, p.y, colorOf(p.pid), p.f, t, Q.hq, T ? 1.7 : 1);
       else {
         if (running && Q.hq) { // 달릴 때 잔상
-          ctx.globalAlpha = .25; GFX.drawBot(ctx, p.x - p.f * 16, p.y, colorOf(p.pid), p.f, p.m, t, 0, null, T ? 1.7 : 1, false); ctx.globalAlpha = 1;
+          ctx.globalAlpha = .25; GFX.drawBot(ctx, p.x - p.f * 16, p.y, colorOf(lp), p.f, p.m, t, 0, null, T ? 1.7 : 1, false); ctx.globalAlpha = 1;
         }
-        GFX.drawBot(ctx, p.x, p.y, colorOf(p.pid), p.f, p.m, t, 0, T && isImp ? '#ff4b5c' : null, T ? 1.7 : 1, Q.hq);
+        if (look && p.pid === S.myPid) ctx.globalAlpha = .8; // 내가 변신 중일 때는 살짝 투명하게
+        GFX.drawBot(ctx, p.x, p.y, colorOf(lp), p.f, p.m, t, 0, T && isImp ? '#ff4b5c' : null, T ? 1.7 : 1, Q.hq);
       }
       ctx.globalAlpha = 1;
-      GFX.drawName(ctx, p.x, p.y - (T ? 66 : 42), nameOf(p.pid), isImp ? '#ff6b78' : (p.g ? 'rgba(255,255,255,.6)' : '#fff'), T ? 34 : 14, Q.hq);
+      let label = nameOf(lp);
+      if (look && p.pid === S.myPid) label = `🎭 ${nameOf(lp)}`;
+      if (T && p.row && p.row[12]) label = `${nameOf(p.pid)} 🎭${nameOf(p.row[12])}`;
+      GFX.drawName(ctx, p.x, p.y - (T ? 66 : 42), label, isImp ? '#ff6b78' : (p.g ? 'rgba(255,255,255,.6)' : '#fff'), T ? 34 : 14, Q.hq);
     }
     if (inVent) {
       // 환풍구 안: 눈만 빼꼼
@@ -1007,7 +1165,7 @@
     const dt = Math.min(.05, (t - last) / 1000);
     last = t;
     if (!$('gameScreen').classList.contains('hidden')) {
-      const menuOpen = !$('sabMenu').classList.contains('hidden') || !$('ctlMenu').classList.contains('hidden');
+      const menuOpen = !$('sabMenu').classList.contains('hidden') || !$('ctlMenu').classList.contains('hidden') || !$('shiftMenu').classList.contains('hidden');
       if (!S.teacher && S.phase === 'playing' && !S.task && !menuOpen && S.me) {
         updateMove(dt);
         sendMove(t);
@@ -1479,7 +1637,9 @@
       ['🛠️ 미션왕', top(crew, 'tasks'), '개 완료'],
       ['🔍 명탐정', top(crew, 'correct'), '번 정답 투표'],
       ['🚨 신고왕', top(stats, 'reports'), '번 신고'],
-      ['🗡️ 최고의 배신자', top(imps, 'kills'), '명 제거']
+      ['🗡️ 최고의 배신자', top(imps, 'kills'), '명 제거'],
+      ['🚓 명보안관', top(crew, 'arrests'), '명 체포'],
+      ['🛡️ 생명의 은인', top(crew, 'saves'), '번 지켜 냄']
     ].filter(a => a[1]);
     $('endAwards').innerHTML = awards.map(([t, w, unit]) =>
       `<div class="award"><div class="aw-t">${t}</div><div class="aw-n">${w.names.map(esc).join(', ')} · ${w.max}${unit}</div></div>`).join('');
@@ -1487,7 +1647,7 @@
     const sorted = stats.slice().sort((a, b) => (b.role === 'impostor') - (a.role === 'impostor') || b.tasks - a.tasks);
     $('endStats').innerHTML = `<tr><th>이름</th><th>역할</th><th>미션</th><th>제거</th><th>신고</th><th>정답 투표</th></tr>` +
       sorted.map(s => `<tr class="${s.role === 'impostor' ? 'imp' : ''} ${s.pid === S.myPid ? 'me' : ''}">
-        <td>${esc(nameOf(s.pid))}${s.alive ? '' : ' 💀'}</td><td>${s.role === 'impostor' ? '배신자' : '대원'}</td>
+        <td>${esc(nameOf(s.pid))}${s.alive ? '' : ' 💀'}</td><td>${s.role === 'impostor' ? '배신자' : '대원'}${s.special ? ` ${SPECIALS[s.special].icon}${SPECIALS[s.special].name}` : ''}</td>
         <td>${s.role === 'crew' ? s.tasks : '-'}</td><td>${s.role === 'impostor' ? s.kills : '-'}</td>
         <td>${s.reports}</td><td>${s.role === 'crew' ? `${s.correct}/${s.votes}` : '-'}</td></tr>`).join('');
     box.classList.remove('hidden');

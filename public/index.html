@@ -18,8 +18,15 @@
       <h1 class="title">스페이스 크루</h1>
       <p id="joinSub" class="subtitle">우주선 안에 배신자가 숨어 있어요.<br>미션을 끝내거나, 배신자를 찾아내세요!</p>
       <div id="studentJoin">
+        <div id="rejoinNote" class="rejoin-note hidden">게임이 진행 중이에요. 튕겨서 다시 들어온다면 <b>처음과 똑같은 이름과 비밀번호</b>를 입력하세요.</div>
         <label for="nameInput" class="field-label">이름</label>
         <input id="nameInput" maxlength="10" placeholder="최대 10글자" autocomplete="off">
+        <label for="pinInput" class="field-label">비밀번호 (숫자 4자리)</label>
+        <div class="pin-row">
+          <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" autocomplete="off">
+          <button id="pinShow" class="tiny-btn" type="button" aria-label="비밀번호 보기">👁</button>
+        </div>
+        <p class="pin-hint">튕겼을 때 이름과 이 비밀번호로 다시 들어올 수 있어요. 꼭 기억하세요!</p>
         <button id="joinBtn" class="btn btn-main">탑승하기</button>
       </div>
       <div id="teacherJoin" class="hidden">
@@ -83,6 +90,13 @@
               <label>퀴즈 미션 수
                 <select id="setQuizN"><option value="0">0개</option><option value="1">1개</option><option value="2">2개</option><option value="3">3개</option></select>
               </label>
+            </div>
+            <div class="role-set">
+              <div class="role-set-title">특수 역할 <small>(켜면 한 판에 1명씩)</small></div>
+              <label><input type="checkbox" id="rlSheriff"> 🚓 보안관 <small>대원 · 한 번 체포</small></label>
+              <label><input type="checkbox" id="rlDoctor"> 🛡️ 의사 <small>대원 · 보호막</small></label>
+              <label><input type="checkbox" id="rlEngineer"> 🔧 엔지니어 <small>대원 · 환풍구</small></label>
+              <label><input type="checkbox" id="rlShifter"> 🎭 변장자 <small>배신자 · 변신</small></label>
             </div>
             <button id="startBtn" class="btn btn-main">게임 시작</button>
             <div class="tv-box">
@@ -162,7 +176,10 @@
         <div id="actions">
           <button id="btnSab" class="act act-sab hidden">사보타주<span id="sabCd" class="cd"></span></button>
           <button id="btnVent" class="act act-vent hidden">환풍구</button>
+          <button id="btnShift" class="act act-shift hidden"><span id="shiftLbl">변신</span><span id="shiftCd" class="cd"></span></button>
           <button id="btnKill" class="act act-kill hidden">제거<span id="killCd" class="cd"></span></button>
+          <button id="btnArrest" class="act act-arrest hidden"><span id="arrestLbl">체포</span></button>
+          <button id="btnShield" class="act act-shield hidden"><span id="shieldLbl">보호</span></button>
           <button id="btnRun" class="act act-run">달리기<span id="runCd" class="cd"></span></button>
           <button id="btnReport" class="act act-report">신고</button>
           <button id="btnUse" class="act act-use">사용</button>
@@ -195,6 +212,16 @@
       <p class="hint">대원들의 시야가 아주 좁아져요. 전기실에서 고칠 때까지 계속돼요.</p>
       <div class="tg-title small">🔒 문 잠그기 (12초)</div>
       <div id="sabRooms" class="sab-rooms"></div>
+    </div>
+  </div>
+
+  <!-- 변장자: 누구로 변신할지 고르기 -->
+  <div id="shiftMenu" class="overlay dim hidden">
+    <div class="task-box">
+      <button id="shiftClose" class="task-close" aria-label="닫기">✕</button>
+      <div class="tg-title">🎭 누구로 변신할까요?</div>
+      <p class="hint">15초 동안 그 대원의 모습과 이름으로 보여요.</p>
+      <div id="shiftList" class="shift-list"></div>
     </div>
   </div>
 
@@ -273,7 +300,7 @@
     <div class="ks-shadow"></div>
     <div class="ks-victim"><div class="ks-half l"></div><div class="ks-half r"></div></div>
     <div class="ks-bolt">⚡</div>
-    <div class="ks-text">제거당했어요!</div>
+    <div id="ksText" class="ks-text">제거당했어요!</div>
   </div>
 
   <!-- 회의 시작 연출 -->

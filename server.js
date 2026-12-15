@@ -21,7 +21,7 @@ const TEACHER_PASSWORD = process.env.TEACHER_PASSWORD || '2580';
 
 const MAX_PLAYERS = 40;
 const TICK_HZ = 12;
-const LEAVE_GRACE_MS = 60000;
+const LEAVE_GRACE_MS = 180000; // 게임 중 연결이 끊겨도 3분 동안 자리를 지켜 줌
 const SABOTAGE_COOLDOWN_MS = 35000;
 const DOOR_LOCK_MS = 12000;
 
@@ -50,7 +50,8 @@ const game = {
   sabReadyAt: 0,
   quiz: [],
   nextPid: 1,
-  settings: { impostors: 0, killCooldown: 25, discussTime: 30, voteTime: 45, tasksPerPlayer: 5, quizPerPlayer: 1, level: 'normal' }
+  settings: { impostors: 0, killCooldown: 25, discussTime: 30, voteTime: 45, tasksPerPlayer: 5, quizPerPlayer: 1, level: 'normal',
+    roles: { sheriff: true, doctor: true, engineer: true, shifter: true } }
 };
 
 // ---------- 도우미 ----------
@@ -121,7 +122,8 @@ function rosterFor(viewer, teacher) {
       color: p.color,
       connected: p.connected,
       dead: game.phase === 'lobby' ? false : (!p.alive && (teacher || p.deadKnown || viewerDead)),
-      role: teacher ? p.role : undefined
+      role: teacher ? p.role : undefined,
+      pin: teacher ? p.pin : undefined
     })),
     teacherOnline: game.teachers.size > 0,
     kicked: teacher ? game.kickedList.map(k => ({ kid: k.kid, name: k.name })) : undefined,
@@ -150,7 +152,7 @@ function sendGameStart(p, resume) {
   const mates = p.role === 'impostor'
     ? allPlayers().filter(o => o.role === 'impostor' && o !== p).map(o => o.pid)
     : [];
-  s.emit('gameStart', { role: p.role, mates, x: p.x, y: p.y, resume: !!resume, quiz: game.quiz, level: game.settings.level });
+  s.emit('gameStart', { role: p.role, special: p.special || null, mates, x: p.x, y: p.y, resume: !!resume, quiz: game.quiz, level: game.settings.level });
 }
 
 function teleport(p, x, y) {
@@ -167,7 +169,23 @@ function gatherAtTable() {
   });
 }
 
-function newStats() { return { tasks: 0, kills: 0, reports: 0, correct: 0, votes: 0 }; }
+function newStats() { return { tasks: 0, kills: 0, reports: 0, correct: 0, votes: 0, arrests: 0, saves: 0 }; }
+
+// ---------- 특수 역할 ----------
+// 대원 편: 보안관(한 판에 1번 체포), 의사(회의마다 1명 보호), 엔지니어(환풍구 사용)
+// 배신자 편: 변장자(다른 대원 모습으로 잠깐 변신)
+const SHIFT_MS = 15000, SHIFT_COOLDOWN = 30000, ARREST_RANGE = 100, SHIELD_RANGE = 130;
+const SPECIAL_NAME = { sheriff: '보안관', doctor: '의사', engineer: '엔지니어', shifter: '변장자' };
+function assignSpecials(list) {
+  const R = game.settings.roles;
+  const crew = shuffle(list.filter(p => p.role === 'crew'));
+  const imps = shuffle(list.filter(p => p.role === 'impostor'));
+  const crewRoles = ['sheriff', 'doctor', 'engineer'].filter(k => R[k]);
+  // 대원이 너무 적으면 특수 역할은 대원의 절반까지만
+  const maxCrewSpecial = Math.max(1, Math.floor(crew.length / 2));
+  crewRoles.slice(0, maxCrewSpecial).forEach((k, i) => { if (crew[i]) crew[i].special = k; });
+  if (R.shifter && imps[0]) imps[0].special = 'shifter';
+}
 
 // ---------- 게임 흐름 ----------
 function startGame() {
@@ -196,6 +214,14 @@ function startGame() {
     p.inVent = null;
     p.sprintUntil = 0;
     p.sprintReadyAt = 0;
+    p.special = null;
+    p.arrestUsed = false;
+    p.shieldUsed = false;
+    p.shielded = false;
+    p.shieldBy = null;
+    p.shiftAs = null;
+    p.shiftUntil = 0;
+    p.shiftReadyAt = t + 15000;
     p.stats = newStats();
     p.tasks = shuffle(normal).slice(0, game.settings.tasksPerPlayer)
       .concat(shuffle(quizSt).slice(0, quizN))
@@ -204,6 +230,7 @@ function startGame() {
     p.x = sp.x; p.y = sp.y;
   });
 
+  assignSpecials(list);
   game.bodies = [];
   game.meeting = null;
   game.endInfo = null;
@@ -222,7 +249,7 @@ function endGame(winner, reason) {
     winner,
     reason,
     impostors: allPlayers().filter(p => p.role === 'impostor').map(p => p.pid),
-    stats: allPlayers().filter(p => p.role && !p.kicked).map(p => Object.assign({ pid: p.pid, role: p.role, alive: p.alive }, p.stats))
+    stats: allPlayers().filter(p => p.role && !p.kicked).map(p => Object.assign({ pid: p.pid, role: p.role, special: p.special || null, alive: p.alive }, p.stats))
   };
   for (const p of game.players.values()) p.deadKnown = true;
   broadcastRoster();
@@ -267,7 +294,7 @@ function startMeeting(caller, reason, body) {
   };
   game.bodies = [];
   game.sab = null;
-  for (const p of game.players.values()) { if (!p.alive) p.deadKnown = true; p.inVent = null; p.sprintUntil = 0; }
+  for (const p of game.players.values()) { if (!p.alive) p.deadKnown = true; p.inVent = null; p.sprintUntil = 0; p.shiftAs = null; }
   gatherAtTable();
   broadcastRoster();
 }
@@ -313,6 +340,12 @@ function finishMeeting() {
   const t = now();
   for (const p of game.players.values()) {
     if (p.role === 'impostor') p.killReadyAt = t + game.settings.killCooldown * 1000;
+    p.shieldUsed = false;
+    p.shielded = false;
+    p.shieldBy = null;
+    p.shiftAs = null;
+    p.shiftUntil = 0;
+    if (p.special === 'shifter') p.shiftReadyAt = t + 10000;
   }
   game.sabReadyAt = Math.max(game.sabReadyAt, t + 15000);
   game.meeting = null;
@@ -360,6 +393,7 @@ function sabPublic() {
 // 게임에서 빠진 사람 처리: 탈락 처리하고 남은 미션은 완료로 계산
 function removeFromGame(p, msg) {
   if (game.phase === 'lobby') { game.players.delete(p.token); broadcastRoster(); return; }
+  p.leftGame = true;
   p.alive = false;
   p.deadKnown = true;
   for (const t of p.tasks) t.done = true;
@@ -371,6 +405,8 @@ function removeFromGame(p, msg) {
 
 // ---------- 소켓 ----------
 io.on('connection', socket => {
+  socket.emit('phase', game.phase);
+
   socket.on('join', data => {
     // 전자칠판 화면 입장 (배신자·위치 정보 없음)
     if (data && data.screen) {
@@ -398,15 +434,42 @@ io.on('connection', socket => {
       return;
     }
 
-    if (game.kicked.has(token)) {
+    const name = String(data.name || '').trim().replace(/\s+/g, ' ').slice(0, 10);
+    const pin = String(data.pin || '').replace(/\D/g, '').slice(0, 4);
+    if (game.kicked.has(token) || game.kickedList.some(k => k.name === name)) {
       socket.emit('kicked');
       return;
     }
-    const name = String(data.name || '').trim().replace(/\s+/g, ' ').slice(0, 10);
     if (!name) { socket.emit('errorMsg', '이름을 입력해 주세요.'); return; }
+    if (pin.length !== 4) { socket.emit('errorMsg', '비밀번호 숫자 4자리를 입력해 주세요.'); return; }
 
     let p = game.players.get(token);
+
+    // 재입장: 이 기기는 처음이지만, 같은 이름의 대원이 이미 있으면 비밀번호로 확인
+    if (!p) {
+      const same = allPlayers().find(o => o.name === name && !o.kicked);
+      if (same) {
+        if (same.pin !== pin) {
+          socket.emit('errorMsg', game.phase === 'lobby'
+            ? '이미 같은 이름의 대원이 있어요. 내 이름이 맞다면 처음 정한 비밀번호를 입력하고, 아니라면 성이나 번호를 붙여 주세요.'
+            : '비밀번호가 맞지 않아요. 처음 들어올 때 정한 숫자 4자리를 입력하세요. 잊었다면 선생님께 물어보세요.');
+          return;
+        }
+        const old = socketOf(same);
+        if (old && old.id !== socket.id) { old.emit('replaced'); old.data.token = null; }
+        game.players.delete(same.token);
+        same.token = token;
+        game.players.set(token, same);
+        p = same;
+        socket.emit('toast', game.phase === 'lobby' ? '다시 탑승했어요!' : '게임에 다시 들어왔어요! 🚀');
+      }
+    }
+
     if (p) {
+      if (p.pin && p.pin !== pin && !data.auto) {
+        socket.emit('errorMsg', '비밀번호가 맞지 않아요.');
+        return;
+      }
       if (game.phase === 'lobby' && p.name !== name) {
         const err = checkName(name, token);
         if (err) { socket.emit('errorMsg', err); return; }
@@ -416,9 +479,11 @@ io.on('connection', socket => {
       p.connected = true;
       p.kicked = false;
       if (p.leaveTimer) { clearTimeout(p.leaveTimer); p.leaveTimer = null; }
+      if (p.leftGame && game.phase !== 'lobby') socket.emit('toast', '오래 나가 있어서 유령으로 다시 들어왔어요.');
+      p.leftGame = false;
     } else {
       if (game.phase !== 'lobby') {
-        socket.emit('errorMsg', '지금은 게임이 진행 중이에요. 이번 판이 끝나면 다시 들어와 주세요!');
+        socket.emit('errorMsg', '지금은 게임이 진행 중이에요. 튕겨서 다시 들어오는 거라면 처음 이름과 비밀번호를 똑같이 입력하세요. 새로 온 친구는 이번 판이 끝나면 들어올 수 있어요.');
         return;
       }
       if (game.players.size >= MAX_PLAYERS) {
@@ -429,7 +494,7 @@ io.on('connection', socket => {
       if (err) { socket.emit('errorMsg', err); return; }
       const pid = game.nextPid++;
       p = {
-        pid, token, name,
+        pid, token, name, pin,
         color: COLORS[(pid - 1) % COLORS.length],
         socketId: socket.id, connected: true, kicked: false,
         role: null, alive: true, deadKnown: false, tasks: [], stats: newStats(),
@@ -464,6 +529,9 @@ io.on('connection', socket => {
     st.tasksPerPlayer = pick(s.tasksPerPlayer, [3, 4, 5, 6, 7], st.tasksPerPlayer);
     st.quizPerPlayer = pick(s.quizPerPlayer, [0, 1, 2, 3], st.quizPerPlayer);
     if (['easy', 'normal', 'hard'].includes(s.level)) st.level = s.level;
+    if (s.roles && typeof s.roles === 'object') {
+      for (const k of Object.keys(st.roles)) if (k in s.roles) st.roles[k] = !!s.roles[k];
+    }
     broadcastRoster();
   });
 
@@ -511,6 +579,8 @@ io.on('connection', socket => {
     if (!k) return;
     game.kicked.delete(k.token);
     game.kickedList = game.kickedList.filter(x => x !== k);
+    const kp = game.players.get(k.token);
+    if (kp) kp.kicked = false; // 게임 중이면 이름+비밀번호로 다시 들어올 수 있게
     socket.emit('toast', `${k.name}님이 다시 들어올 수 있어요.`);
     broadcastRoster();
   });
@@ -543,6 +613,58 @@ io.on('connection', socket => {
     p.moving = !!d.m;
   });
 
+  // 보안관: 한 판에 1번 체포. 배신자면 배신자 탈락, 아니면 보안관이 탈락
+  socket.on('arrest', targetPid => {
+    const p = playerOf(socket);
+    if (!p || game.phase !== 'playing' || !p.alive || p.special !== 'sheriff' || p.arrestUsed || p.inVent) return;
+    const target = byPid(Number(targetPid));
+    if (!target || target === p || !target.alive || target.inVent) return;
+    if (dist(p, target) > ARREST_RANGE + 20) return;
+    p.arrestUsed = true;
+    if (target.role === 'impostor') {
+      target.alive = false; target.deadKnown = true; target.moving = false; target.shiftAs = null;
+      p.stats.arrests++;
+      const ts = socketOf(target);
+      if (ts) ts.emit('arrested');
+      socket.emit('toast', `🚓 정답! ${target.name}님은 배신자였어요.`);
+      toastAll(`🚓 보안관이 배신자 ${target.name}님을 체포했어요!`);
+    } else {
+      p.alive = false; p.deadKnown = true; p.moving = false;
+      socket.emit('arrestFail', target.name);
+      toastAll(`🚓 보안관이 무고한 대원을 체포하려다 탈락했어요!`);
+    }
+    io.emit('arrestFx', { x: Math.round(target.x), y: Math.round(target.y), ok: target.role === 'impostor' });
+    broadcastRoster();
+    checkWin();
+  });
+
+  // 의사: 회의마다 1명에게 보호막 (다음 회의까지, 공격 한 번을 막아 줌)
+  socket.on('shield', targetPid => {
+    const p = playerOf(socket);
+    if (!p || game.phase !== 'playing' || !p.alive || p.special !== 'doctor' || p.shieldUsed || p.inVent) return;
+    const target = byPid(Number(targetPid));
+    if (!target || target === p || !target.alive) return;
+    if (dist(p, target) > SHIELD_RANGE + 20) return;
+    p.shieldUsed = true;
+    target.shielded = true;
+    target.shieldBy = p.pid;
+    socket.emit('toast', `🛡️ ${target.name}님에게 보호막을 씌웠어요. 다음 회의까지 한 번 지켜 줘요.`);
+  });
+
+  // 변장자: 다른 대원 모습으로 15초 변신 (대기시간 30초)
+  socket.on('shift', targetPid => {
+    const p = playerOf(socket);
+    if (!p || game.phase !== 'playing' || !p.alive || p.special !== 'shifter' || p.inVent) return;
+    const t = now();
+    if (t < p.shiftReadyAt) return;
+    const target = byPid(Number(targetPid));
+    if (!target || target === p || target.kicked) return;
+    p.shiftAs = target.pid;
+    p.shiftUntil = t + SHIFT_MS;
+    p.shiftReadyAt = t + SHIFT_COOLDOWN;
+    io.emit('shiftFx', { x: Math.round(p.x), y: Math.round(p.y) });
+  });
+
   socket.on('sprint', () => {
     const p = playerOf(socket);
     if (!p || game.phase !== 'playing' || p.inVent) return;
@@ -570,8 +692,23 @@ io.on('connection', socket => {
     const t = now();
     if (t < p.killReadyAt) return;
     const target = byPid(Number(targetPid));
-    if (!target || !target.alive || target.role === 'impostor') return;
+    if (!target || !target.alive || target.role === 'impostor' || target.inVent) return;
     if (dist(p, target) > MAP.killRange + 15) return;
+
+    if (target.shielded) {
+      // 의사의 보호막이 막아 줌 (보호막은 한 번 쓰면 사라짐)
+      target.shielded = false;
+      p.killReadyAt = t + 10000;
+      socket.emit('toast', '🛡️ 보호막에 막혔어요! 10초 뒤에 다시 시도할 수 있어요.');
+      socket.emit('blocked');
+      const tsk = socketOf(target);
+      if (tsk) { tsk.emit('toast', '🛡️ 누군가 나를 공격했지만 보호막이 막아 줬어요!'); tsk.emit('blocked'); }
+      const doc = byPid(target.shieldBy);
+      if (doc) { doc.stats.saves++; const ds = socketOf(doc); if (ds) ds.emit('toast', `🛡️ 보호막이 ${target.name}님을 지켜 냈어요!`); }
+      target.shieldBy = null;
+      io.emit('shieldFx', { x: Math.round(target.x), y: Math.round(target.y) });
+      return;
+    }
 
     target.alive = false;
     target.moving = false;
@@ -590,7 +727,8 @@ io.on('connection', socket => {
 
   socket.on('vent', () => {
     const p = playerOf(socket);
-    if (!p || game.phase !== 'playing' || !p.alive || p.role !== 'impostor' || p.inVent) return;
+    if (!p || game.phase !== 'playing' || !p.alive || p.inVent) return;
+    if (p.role !== 'impostor' && p.special !== 'engineer') return;
     const here = MAP.vents.find(v => dist(p, v) <= MAP.useRange + 30);
     if (!here) return;
     p.inVent = here.id;
@@ -700,8 +838,12 @@ setInterval(() => {
   const living = [], ghosts = [];
   const hidden = new Map(); // 환풍구 안에 있는 사람 (본인에게만 보임)
   for (const p of list) {
+    if (p.shiftAs && (t >= p.shiftUntil || !p.alive)) {
+      p.shiftAs = null;
+      if (p.alive) io.emit('shiftFx', { x: Math.round(p.x), y: Math.round(p.y) });
+    }
     const sprinting = t < (p.sprintUntil || 0) ? 1 : 0;
-    const row = [p.pid, Math.round(p.x), Math.round(p.y), p.f, p.moving ? 1 : 0, p.alive ? 0 : 1, sprinting];
+    const row = [p.pid, Math.round(p.x), Math.round(p.y), p.f, p.moving ? 1 : 0, p.alive ? 0 : 1, sprinting, p.shiftAs || 0];
     if (p.inVent) { hidden.set(p.pid, row); continue; }
     (p.alive ? living : ghosts).push(row);
   }
@@ -724,7 +866,14 @@ setInterval(() => {
         kc: Math.max(0, Math.ceil((p.killReadyAt - t) / 1000)),
         sc: p.role === 'impostor' ? Math.max(0, Math.ceil((game.sabReadyAt - t) / 1000)) : 0,
         em: p.emergencyLeft,
-        tasks: p.tasks
+        tasks: p.tasks,
+        sp: p.special || null,
+        au: p.arrestUsed ? 1 : 0,
+        su: p.shieldUsed ? 1 : 0,
+        sh: p.shielded && p.special !== 'doctor' ? 1 : 0,
+        sb: p.special === 'doctor' ? ((allPlayers().find(o => o.shieldBy === p.pid && o.shielded) || {}).pid || 0) : 0,
+        fx: p.special === 'shifter' ? Math.max(0, Math.ceil((p.shiftReadyAt - t) / 1000)) : 0,
+        fa: p.shiftAs || 0
       }
     }));
   }
@@ -733,7 +882,8 @@ setInterval(() => {
   const ts = teacherSockets();
   if (ts.length) {
     const full = list.map(p => [p.pid, Math.round(p.x), Math.round(p.y), p.f, p.moving ? 1 : 0, p.alive ? 0 : 1,
-      p.role === 'impostor' ? 1 : 0, p.tasks.filter(x => x.done).length, p.tasks.length, p.connected ? 1 : 0, p.inVent ? 1 : 0]);
+      p.role === 'impostor' ? 1 : 0, p.tasks.filter(x => x.done).length, p.tasks.length, p.connected ? 1 : 0, p.inVent ? 1 : 0,
+      p.special || '', p.shiftAs || 0, p.shielded ? 1 : 0]);
     const payload = Object.assign({}, base, { pl: full, sc: Math.max(0, Math.ceil((game.sabReadyAt - t) / 1000)) });
     ts.forEach(s => s.emit('T', payload));
   }

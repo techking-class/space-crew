@@ -150,11 +150,11 @@
       const stats = e.stats || [];
       const top = (list, key) => { const max = Math.max(0, ...list.map(s => s[key])); return max > 0 ? { names: list.filter(s => s[key] === max).map(s => nameOf(s.pid)), max } : null; };
       const crew = stats.filter(s => s.role === 'crew'), imps = stats.filter(s => s.role === 'impostor');
-      const awards = [['🛠️ 미션왕', top(crew, 'tasks'), '개 완료'], ['🔍 명탐정', top(crew, 'correct'), '번 정답 투표'], ['🚨 신고왕', top(stats, 'reports'), '번 신고'], ['🗡️ 최고의 배신자', top(imps, 'kills'), '명 제거']].filter(a => a[1]);
+      const awards = [['🛠️ 미션왕', top(crew, 'tasks'), '개 완료'], ['🔍 명탐정', top(crew, 'correct'), '번 정답 투표'], ['🚨 신고왕', top(stats, 'reports'), '번 신고'], ['🗡️ 최고의 배신자', top(imps, 'kills'), '명 제거'], ['🚓 명보안관', top(crew, 'arrests'), '명 체포'], ['🛡️ 생명의 은인', top(crew, 'saves'), '번 지켜 냄']].filter(a => a[1]);
       $('eAwards').innerHTML = awards.map(([t, w, u]) => `<div class="award"><div class="aw-t">${t}</div><div class="aw-n">${w.names.map(esc).join(', ')} · ${w.max}${u}</div></div>`).join('');
       const sorted = stats.slice().sort((a, b) => (b.role === 'impostor') - (a.role === 'impostor') || b.tasks - a.tasks);
       $('eStats').innerHTML = '<tr><th>이름</th><th>역할</th><th>미션</th><th>제거</th><th>신고</th><th>정답 투표</th></tr>' +
-        sorted.map(s => `<tr class="${s.role === 'impostor' ? 'imp' : ''}"><td>${esc(nameOf(s.pid))}${s.alive ? '' : ' 💀'}</td><td>${s.role === 'impostor' ? '배신자' : '대원'}</td><td>${s.role === 'crew' ? s.tasks : '-'}</td><td>${s.role === 'impostor' ? s.kills : '-'}</td><td>${s.reports}</td><td>${s.role === 'crew' ? `${s.correct}/${s.votes}` : '-'}</td></tr>`).join('');
+        sorted.map(s => `<tr class="${s.role === 'impostor' ? 'imp' : ''}"><td>${esc(nameOf(s.pid))}${s.alive ? '' : ' 💀'}</td><td>${s.role === 'impostor' ? '배신자' : '대원'}${s.special ? ' ' + ({ sheriff: '🚓보안관', doctor: '🛡️의사', engineer: '🔧엔지니어', shifter: '🎭변장자' }[s.special] || '') : ''}</td><td>${s.role === 'crew' ? s.tasks : '-'}</td><td>${s.role === 'impostor' ? s.kills : '-'}</td><td>${s.reports}</td><td>${s.role === 'crew' ? `${s.correct}/${s.votes}` : '-'}</td></tr>`).join('');
     }
   }
 })();
